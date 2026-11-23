@@ -27,8 +27,14 @@ update_database() {
     local staging_path=''
     local current_moved=0
 
-    mkdir -p "$download_dir"
-    staging_path="$(mktemp -d "$data_root/staging.XXXXXX")"
+    [[ -w "$data_root" && -x "$data_root" ]] \
+        || fail "Geocoder data directory '$data_root' is not writable by the Photon user (UID 10001). Check GEOCODER_DATA_DIR permissions; see README."
+    mkdir -p "$download_dir" \
+        || fail "Could not create the Photon downloads directory '$download_dir'. Check GEOCODER_DATA_DIR permissions."
+    [[ -w "$download_dir" && -x "$download_dir" ]] \
+        || fail "Photon downloads directory '$download_dir' is not writable by the Photon user (UID 10001). Check its permissions; see README."
+    staging_path="$(mktemp -d "$data_root/staging.XXXXXX")" \
+        || fail "Could not create a staging directory in '$data_root'. Check GEOCODER_DATA_DIR permissions and available space."
 
     cleanup() {
         if [[ -n "$staging_path" && -d "$staging_path" ]]; then
