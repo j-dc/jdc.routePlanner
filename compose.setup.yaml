@@ -50,9 +50,33 @@ services:
     cap_drop:
       - ALL
 
+  prepare-geocoder-storage:
+    profiles:
+      - maintenance
+    image: jdc-route-planner-setup-update-geocode-database
+    user: "0:0"
+    command: ["prepare-storage"]
+    environment:
+      GEOCODER_DATA_ROOT: /geocoder
+    volumes:
+      - type: bind
+        source: ${GEOCODER_DATA_DIR:-../jdc.routePlanner-private-data/geocoder}
+        target: /geocoder
+    network_mode: none
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+
   update-geocode-database:
     profiles:
       - maintenance
+    image: jdc-route-planner-setup-update-geocode-database
     build:
       context: .
       dockerfile: containers/photon/Dockerfile

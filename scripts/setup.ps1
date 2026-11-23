@@ -92,6 +92,11 @@ if ($LASTEXITCODE -ne 0) {
     throw 'Could not build the setup workflow images.'
 }
 
+& docker @maintenanceComposeArguments up --no-build --force-recreate --exit-code-from prepare-geocoder-storage prepare-geocoder-storage
+if ($LASTEXITCODE -ne 0) {
+    throw 'Could not prepare Photon geocoder storage permissions.'
+}
+
 $osmInspectionOutput = @(& docker @setupComposeArguments run --rm --no-deps fetch-osm inspect)
 if ($LASTEXITCODE -ne 0) {
     throw 'Could not inspect the OSM extract.'

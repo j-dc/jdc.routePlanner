@@ -74,6 +74,11 @@ if ($PSCmdlet.ShouldProcess('Photon Belgium geocoder database', 'Stop Photon, im
     }
 
     try {
+        & docker @updateComposeArguments up --no-build --force-recreate --exit-code-from prepare-geocoder-storage prepare-geocoder-storage
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Could not prepare Photon geocoder storage permissions.'
+        }
+
         & docker @updateComposeArguments up --no-build --force-recreate --exit-code-from update-geocode-database update-geocode-database
         $updateExitCode = $LASTEXITCODE
         if ($updateExitCode -ne 0) {
