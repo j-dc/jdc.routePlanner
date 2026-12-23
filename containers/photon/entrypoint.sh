@@ -13,6 +13,31 @@ log() {
     printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
 }
 
+prepare_storage() {
+    local data_root="${GEOCODER_DATA_ROOT:-}"
+    [[ "$data_root" == '/geocoder' && -d "$data_root" ]] \
+        || fail 'The geocoder data volume is not mounted at /geocoder.'
+
+    local path
+    for path in "$data_root/downloads" "$data_root/current"; do
+        if [[ -L "$path" || ( -e "$path" && ! -d "$path" ) ]]; then
+            fail "Expected a directory, not a symlink or file: $path"
+        fi
+    done
+
+    chmod u+rwx "$data_root" && chown 10001:10001 "$data_root" \
+        || fail "Could not prepare geocoder data directory '$data_root'."
+    for path in "$data_root/downloads" "$data_root/current"; do
+        if [[ -d "$path" ]]; then
+            find "$path" -xdev -type d -exec chmod u+rwx {} + \
+                && find "$path" -xdev -type f -exec chmod u+rw {} + \
+                && find "$path" -xdev \( -type d -o -type f \) -exec chown 10001:10001 {} + \
+                || fail "Could not prepare Photon storage in '$path'."
+        fi
+    done
+    log 'Photon storage permissions prepared.'
+}
+
 update_database() {
     local data_root="${GEOCODER_DATA_ROOT:-}"
     [[ -n "$data_root" && -d "$data_root" ]] || fail 'The geocoder data volume is not mounted.'
@@ -27,8 +52,14 @@ update_database() {
     local staging_path=''
     local current_moved=0
 
-    mkdir -p "$download_dir"
-    staging_path="$(mktemp -d "$data_root/staging.XXXXXX")"
+    [[ -w "$data_root" && -x "$data_root" ]] \
+        || fail "Geocoder data directory '$data_root' is not writable by the Photon user (UID 10001). Check GEOCODER_DATA_DIR permissions; see README."
+    mkdir -p "$download_dir" \
+        || fail "Could not create the Photon downloads directory '$download_dir'. Check GEOCODER_DATA_DIR permissions."
+    [[ -w "$download_dir" && -x "$download_dir" ]] \
+        || fail "Photon downloads directory '$download_dir' is not writable by the Photon user (UID 10001). Check its permissions; see README."
+    staging_path="$(mktemp -d "$data_root/staging.XXXXXX")" \
+        || fail "Could not create a staging directory in '$data_root'. Check GEOCODER_DATA_DIR permissions and available space."
 
     cleanup() {
         if [[ -n "$staging_path" && -d "$staging_path" ]]; then
@@ -128,6 +159,9 @@ inspect_database() {
 }
 
 case "$mode" in
+    prepare-storage)
+        prepare_storage
+        ;;
     serve)
         log 'Starting the Photon server.'
         data_root="${PHOTON_DATA_ROOT:-}"
@@ -144,6 +178,6 @@ case "$mode" in
         inspect_database
         ;;
     *)
-        fail "Unsupported mode '$mode'. Expected 'serve' or 'update'."
+        fail "Unsupported mode '$mode'. Expected 'serve', 'update', 'inspect-database' or 'prepare-storage'."
         ;;
 esac
