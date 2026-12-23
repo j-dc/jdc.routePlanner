@@ -35,8 +35,8 @@ const responses = {
 };
 const server = createServer(async (request, response) => {
   const path = new URL(request.url, 'http://localhost').pathname;
-  if (request.headers.host === 'routing-api.localtest.me') {
-    response.setHeader('access-control-allow-origin', 'http://routing.localtest.me');
+  if (request.headers.host === 'routeplanner-api:8080') {
+    response.setHeader('access-control-allow-origin', 'http://routeplanner-ui:8080');
     response.setHeader('content-type', 'application/json');
     if (path === '/api/versions/legacy/driver-pdf-data') {
       snapshotReads++;
@@ -80,7 +80,7 @@ async function runWorker() {
 test('browser job publishes one map per driver and preserves previous output if the plan changes', async () => {
   await mkdir('/output/legacy', { recursive: true });
   await writeFile('/jobs/route-map-version', 'legacy');
-  await new Promise(resolve => server.listen(80, '0.0.0.0', resolve));
+  await new Promise(resolve => server.listen(8080, '0.0.0.0', resolve));
   try {
     const first = await runWorker();
     assert.equal(first.code, 0, first.output);

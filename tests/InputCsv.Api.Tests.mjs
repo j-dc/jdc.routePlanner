@@ -140,6 +140,13 @@ test('CSV upload creates distinct timestamped versions and rejects invalid input
   assert.equal((await upload('wrong;header\nfoo;bar')).status, 400);
   assert.equal((await upload(`${header}\n1;Test;Street`)).status, 400);
   assert.equal((await upload(`${header}\n1;Test;Street;;8500;Teststad;;;;;`)).status, 400);
+  for (const invalid of ['', '0', '-1', '+1', '1.5', '1e1', 'onbekend', '2147483648', '\uFEFF2']) {
+    const response = await upload(`${header}\n1;Test;Street;1;8500;Teststad;${invalid};;;;`);
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).detail, /CSV-record 2.*aantal pakketten/);
+  }
+  assert.equal((await upload(`${header}\n1;Test;Street;1;8500;Teststad;2147483647;;;;`)).status, 201);
+  assert.equal((await upload(`${header}\n1;Test;Street;1;8500;Teststad;\u00852\u0085;;;;`)).status, 201);
   assert.equal((await upload(csv, 'application/json')).status, 415);
   assert.equal(await readFile(`/input/ritten-${firstVersion}.csv`, 'utf8'), csv);
 });
@@ -402,11 +409,15 @@ test('address check requires a valid version and origin and checks service readi
   assert.equal((await fetch(`${baseUrl}/api/versions/invalid/address-check`)).status, 404);
   assert.equal((await fetch(checkUrl, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{}' })).status, 403);
   assert.equal((await fetch(checkUrl, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://other.example' }, body: '{}' })).status, 403);
+  assert.equal((await fetch(checkUrl, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://routing.localtest.me' }, body: '{}' })).status, 403);
+  const corsResponse = await fetch(checkUrl, { headers: { origin: 'https://routing.localtest.me' } });
+  assert.equal(corsResponse.headers.get('access-control-allow-origin'), 'https://routing.localtest.me');
   photonReady = false;
+  assert.equal((await fetch(checkUrl, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://routeplanner-ui:8080' }, body: '{}' })).status, 503);
   assert.equal((await fetch(checkUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 503);
   assert.equal(startCount, 0);
   photonReady = true;
-  assert.equal((await fetch(checkUrl, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://routing.localtest.me' }, body: '{}' })).status, 202);
+  assert.equal((await fetch(checkUrl, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://routing.localtest.me' }, body: '{}' })).status, 202);
   assert.equal((await (await fetch(checkUrl)).json()).state, 'running');
   assert.equal((await fetch(checkUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 409);
   assert.equal(startCount, 1);

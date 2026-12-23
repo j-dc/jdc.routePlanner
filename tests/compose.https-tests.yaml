@@ -1,0 +1,90 @@
+services:
+  backend:
+    image: node:26.13.1-alpine
+    command:
+      - node
+      - -e
+      - |
+        const http = require('node:http');
+        const serve = (req, res) => res.end(req.headers.host);
+        http.createServer(serve).listen(8080, '0.0.0.0');
+        http.createServer(serve).listen(2322, '0.0.0.0');
+    networks:
+      default:
+        aliases:
+          - routeplanner-ui
+          - routeplanner-api
+          - photon
+    read_only: true
+    cap_drop: [ALL]
+
+  traefik:
+    image: traefik:3.7.19
+    command:
+      - --providers.file.filename=/etc/traefik/dynamic.yaml
+      - --entrypoints.web.address=:8000
+      - --entrypoints.websecure.address=:8443
+    volumes:
+      - type: bind
+        source: ../containers/proxy/dynamic.yaml
+        target: /etc/traefik/dynamic.yaml
+        read_only: true
+      - type: bind
+        source: ${DEV_CERTIFICATES_DIR:?Set DEV_CERTIFICATES_DIR to a synthetic test directory}/route-planner-dev/routing.localtest.me.crt
+        target: /certificates/routing.localtest.me.crt
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${DEV_CERTIFICATES_DIR}/route-planner-dev/routing.localtest.me.key
+        target: /certificates/routing.localtest.me.key
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${DEV_CERTIFICATES_DIR}/route-planner-dev/routing-api.localtest.me.crt
+        target: /certificates/routing-api.localtest.me.crt
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${DEV_CERTIFICATES_DIR}/route-planner-dev/routing-api.localtest.me.key
+        target: /certificates/routing-api.localtest.me.key
+        read_only: true
+        bind: { create_host_path: false }
+    depends_on: [backend]
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    security_opt: [no-new-privileges:true]
+
+  traefik-invalid:
+    extends:
+      service: traefik
+    volumes:
+      - type: bind
+        source: ${DEV_CERTIFICATES_DIR}/route-planner-dev/routing-api.localtest.me.key
+        target: /certificates/routing.localtest.me.key
+        read_only: true
+        bind: { create_host_path: false }
+
+  test:
+    image: node:26.13.1-alpine
+    command: ["node", "--test", "/tests/Traefik.Https.Tests.mjs"]
+    volumes:
+      - type: bind
+        source: ./Traefik.Https.Tests.mjs
+        target: /tests/Traefik.Https.Tests.mjs
+        read_only: true
+      - type: bind
+        source: ${DEV_CERTIFICATES_DIR}/route-planner-dev/root-ca.crt
+        target: /certificates/root-ca.crt
+        read_only: true
+      - type: bind
+        source: ${DEV_CERTIFICATES_DIR}/route-planner-dev/routing.localtest.me.crt
+        target: /certificates/routing.localtest.me.crt
+        read_only: true
+      - type: bind
+        source: ${DEV_CERTIFICATES_DIR}/route-planner-dev/routing-api.localtest.me.crt
+        target: /certificates/routing-api.localtest.me.crt
+        read_only: true
+    depends_on: [traefik, traefik-invalid]
+    read_only: true
+    cap_drop: [ALL]

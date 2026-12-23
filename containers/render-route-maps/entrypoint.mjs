@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 
 const outputRoot = '/output';
-const api = 'http://routing-api.localtest.me';
-const site = 'http://routing.localtest.me';
+const api = 'http://routeplanner-api:8080';
+const site = 'http://routeplanner-ui:8080';
 const version = (await readFile('/jobs/route-map-version', 'utf8')).trim();
 if (!/^(legacy|\d{8}T\d{13}Z)$/.test(version)) throw new Error('Ongeldige planningsversie.');
 process.umask(0o077);

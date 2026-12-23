@@ -2,16 +2,16 @@ http:
   routers:
     routeplanner-ui:
       entryPoints:
-        - web
-        - browser
+        - websecure
       rule: Host(`routing.localtest.me`)
       service: routeplanner-ui
+      tls: {}
     routeplanner-api:
       entryPoints:
-        - web
-        - browser
+        - websecure
       rule: Host(`routing-api.localtest.me`)
       service: routeplanner-api
+      tls: {}
     photon-geocoder:
       entryPoints:
         - web
@@ -30,3 +30,13 @@ http:
       loadBalancer:
         servers:
           - url: http://photon:2322
+
+tls:
+  options:
+    default:
+      sniStrict: true
+  certificates:
+    - certFile: /certificates/routing.localtest.me.crt
+      keyFile: /certificates/routing.localtest.me.key
+    - certFile: /certificates/routing-api.localtest.me.crt
+      keyFile: /certificates/routing-api.localtest.me.key

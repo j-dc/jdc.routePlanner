@@ -118,9 +118,10 @@ test('API and VROOM worker produce complete routes from an actual saved matrix',
     assert.equal((await fetch(`${url}/routes`)).status, 409);
     for (const invalid of ['', '0', '-1', '1.5', 'onbekend']) {
       const badCsv = `${header}\n1;Test;Teststraat;1;8500;Teststad;${invalid};;;;`;
-      const badUpload = await fetch(api, { method: 'POST', headers: { 'content-type': 'text/csv' }, body: badCsv });
+      const badUpload = await fetch(api, { method: 'POST', headers: { 'content-type': 'text/csv' }, body: csv });
       assert.equal(badUpload.status, 201);
       const { id: badVersion } = await badUpload.json();
+      await writeFile(`/input/ritten-${badVersion}.csv`, badCsv);
       await writeVersionFile(badVersion, 'address-check.json', JSON.stringify({
         ...report, inputSha256: digest(badCsv), totalRecords: 1, results: [report.results[0]]
       }));

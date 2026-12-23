@@ -53,5 +53,5 @@ if ($LASTEXITCODE -ne 0) {
     throw 'Could not prepare the address-check container.'
 }
 
-Write-Output 'Review website: http://routing.localtest.me'
-Write-Output 'Review API: http://routing-api.localtest.me'
+Write-Output 'Review website: https://routing.localtest.me'
+Write-Output 'Review API: https://routing-api.localtest.me'

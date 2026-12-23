@@ -1,2 +1,5 @@
-FROM route-map-worker-test
-COPY --from=routeplanner-ui-selection-test /usr/share/nginx/html /frontend
+ARG UI_IMAGE=routeplanner-ui-selection-test
+ARG WORKER_IMAGE=route-map-worker-test
+FROM ${UI_IMAGE} AS ui
+FROM ${WORKER_IMAGE}
+COPY --from=ui /usr/share/nginx/html /frontend

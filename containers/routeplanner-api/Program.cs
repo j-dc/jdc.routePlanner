@@ -37,8 +37,9 @@ if (args.Length == 1 && args[0] == "--health-check")
 
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseUrls("http://0.0.0.0:8080");
+string[] trustedUiOrigins = ["https://routing.localtest.me", "http://routeplanner-ui:8080"];
 builder.Services.AddCors(options => options.AddPolicy("routeplanner-ui", policy =>
-    policy.WithOrigins("http://routing.localtest.me")
+    policy.WithOrigins(trustedUiOrigins)
         .AllowAnyHeader()
         .AllowAnyMethod()));
 
@@ -57,6 +58,9 @@ builder.Services.AddSingleton(new HttpClient { Timeout = TimeSpan.FromSeconds(15
 
 var app = builder.Build();
 app.UseCors("routeplanner-ui");
+bool HasAllowedJsonOrigin(HttpRequest request) =>
+    request.HasJsonContentType() &&
+    (request.Headers.Origin.Count == 0 || trustedUiOrigins.Contains(request.Headers.Origin.ToString(), StringComparer.Ordinal));
 var reviewStores = new ConcurrentDictionary<string, ReviewStore>(StringComparer.Ordinal);
 ReviewStore? GetReviewStore(string version)
 {
@@ -350,7 +354,7 @@ app.MapPost("/api/versions/{version}/matrix-calculation", async (string version,
     var review = GetReviewStore(version);
     var settings = GetSettingsStore(version);
     if (review is null || settings is null) return Results.NotFound();
-    if (!request.HasJsonContentType() || (request.Headers.Origin.Count > 0 && request.Headers.Origin.ToString() != "http://routing.localtest.me"))
+    if (!HasAllowedJsonOrigin(request))
         return Results.Problem("Invalid request origin or content type.", statusCode: 403);
     try
     {
@@ -410,7 +414,7 @@ app.MapGet("/api/versions/{version}/route-calculation", async (string version, H
 app.MapPost("/api/versions/{version}/route-calculation", async (string version, HttpRequest request, HttpClient client, CancellationToken cancellationToken) =>
 {
     if (GetReviewStore(version) is null || GetSettingsStore(version) is null) return Results.NotFound();
-    if (!request.HasJsonContentType() || (request.Headers.Origin.Count > 0 && request.Headers.Origin.ToString() != "http://routing.localtest.me"))
+    if (!HasAllowedJsonOrigin(request))
         return Results.Problem("Invalid request origin or content type.", statusCode: 403);
     try
     {
@@ -508,7 +512,7 @@ app.MapGet("/api/versions/{version}/driver-pdfs", async (string version, HttpCli
 app.MapPost("/api/versions/{version}/driver-pdfs", async (string version, HttpRequest request, HttpClient client, CancellationToken cancellationToken) =>
 {
     if (GetReviewStore(version) is null) return Results.NotFound();
-    if (!request.HasJsonContentType() || (request.Headers.Origin.Count > 0 && request.Headers.Origin.ToString() != "http://routing.localtest.me"))
+    if (!HasAllowedJsonOrigin(request))
         return Results.Problem("Invalid request origin or content type.", statusCode: 403);
     try
     {
@@ -553,7 +557,7 @@ app.MapGet("/api/versions/{version}/route-maps", async (string version, HttpClie
 app.MapPost("/api/versions/{version}/route-maps", async (string version, HttpRequest request, HttpClient client, CancellationToken cancellationToken) =>
 {
     if (GetReviewStore(version) is null) return Results.NotFound();
-    if (!request.HasJsonContentType() || (request.Headers.Origin.Count > 0 && request.Headers.Origin.ToString() != "http://routing.localtest.me"))
+    if (!HasAllowedJsonOrigin(request))
         return Results.Problem("Invalid request origin or content type.", statusCode: 403);
     try
     {
@@ -642,7 +646,7 @@ app.MapGet("/api/versions/{version}/address-check", async (string version, HttpC
 app.MapPost("/api/versions/{version}/address-check", async (string version, HttpRequest request, HttpClient client, CancellationToken cancellationToken) =>
 {
     if (GetReviewStore(version) is null) return Results.NotFound();
-    if (!request.HasJsonContentType() || (request.Headers.Origin.Count > 0 && request.Headers.Origin.ToString() != "http://routing.localtest.me"))
+    if (!HasAllowedJsonOrigin(request))
     {
         return Results.Problem("Invalid request origin or content type.", statusCode: 403);
     }
@@ -753,7 +757,7 @@ app.MapPost("/api/versions/{version}/osm-geometry", async (string version, HttpR
 {
     var store = GetReviewStore(version);
     if (store is null) return Results.NotFound();
-    if (!request.HasJsonContentType() || (request.Headers.Origin.Count > 0 && request.Headers.Origin.ToString() != "http://routing.localtest.me"))
+    if (!HasAllowedJsonOrigin(request))
         return Results.Problem("Invalid request origin or content type.", statusCode: 403);
     try
     {

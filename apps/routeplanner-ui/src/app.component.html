@@ -69,6 +69,26 @@
         </label>
       </div>
       <p class="mapping-note">Kies vier verschillende kolommen. Andere kolommen met een herkende naam blijven behouden; overige kolommen worden niet overgenomen.</p>
+      <div class="input-section-heading"><h3>Aantal pakketten</h3></div>
+      <div class="column-mapping">
+        <label for="package-count-column">Kolom met aantal pakketten
+          <select id="package-count-column" [ngModel]="packageCountColumn" (ngModelChange)="setPackageCountColumn($event)" [disabled]="uploading">
+            <option value="">Geen kolom</option>
+            <option *ngFor="let header of csvHeaders; let index = index" [value]="index">{{ header || 'Naamloze kolom' }} ({{ index + 1 }})</option>
+          </select>
+        </label>
+      </div>
+      <label class="package-count-default">
+        <input type="checkbox" [(ngModel)]="defaultInvalidPackageCounts" [disabled]="uploading">
+        Ontbrekende of ongeldige aantallen vervangen door 1
+      </label>
+      <div class="notice error-notice" *ngIf="invalidPackageCountRecords.length && !defaultInvalidPackageCounts" role="alert">
+        CSV-record {{ invalidPackageCountRecords[0] }} heeft geen geldig positief aantal pakketten.
+        {{ invalidPackageCountRecords.length }} levering(en) hebben een ontbrekend of ongeldig aantal.
+      </div>
+      <div class="notice success-notice" *ngIf="invalidPackageCountRecords.length && defaultInvalidPackageCounts" role="status">
+        Voor {{ invalidPackageCountRecords.length }} levering(en) wordt het aantal op 1 gezet. Geldige aantallen blijven behouden.
+      </div>
       <div class="input-section-heading preview-heading"><h3>Voorbeeld</h3><span>Eerste {{ csvRows.length < 10 ? csvRows.length : 10 }} leveringen</span></div>
       <div class="preview-scroll">
         <table class="preview-table">
@@ -76,7 +96,7 @@
           <tbody><tr *ngFor="let row of csvRows.slice(0, 10); let index = index"><th scope="row">{{ index + 2 }}</th><td *ngFor="let value of row">{{ value }}</td></tr></tbody>
         </table>
       </div>
-      <div class="input-actions"><button class="accept-button" type="button" (click)="uploadCsv()" [disabled]="!mappingValid || uploading">{{ uploading ? 'Opslaan…' : 'Invoer opslaan' }}</button></div>
+      <div class="input-actions"><button class="accept-button" type="button" (click)="uploadCsv()" [disabled]="!mappingValid || uploading || (invalidPackageCountRecords.length > 0 && !defaultInvalidPackageCounts)">{{ uploading ? 'Opslaan…' : 'Invoer opslaan' }}</button></div>
     </ng-container>
   </section>
 

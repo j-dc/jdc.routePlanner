@@ -150,7 +150,7 @@ services:
       - --providers.file.filename=/etc/traefik/dynamic.yaml
       - --providers.file.watch=true
       - --entrypoints.web.address=:8000
-      - --entrypoints.browser.address=:80
+      - --entrypoints.websecure.address=:8443
       - --api.dashboard=false
       - --accesslog=false
       - --log.level=INFO
@@ -158,6 +158,10 @@ services:
     ports:
       - target: 8000
         published: "80"
+        host_ip: 127.0.0.1
+        protocol: tcp
+      - target: 8443
+        published: "443"
         host_ip: 127.0.0.1
         protocol: tcp
     healthcheck:
@@ -171,6 +175,30 @@ services:
         source: ./containers/proxy/dynamic.yaml
         target: /etc/traefik/dynamic.yaml
         read_only: true
+      - type: bind
+        source: ${DEV_CERTIFICATES_DIR:-../jdc.routePlanner-private-data/certificates}/route-planner-dev/routing.localtest.me.crt
+        target: /certificates/routing.localtest.me.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DEV_CERTIFICATES_DIR:-../jdc.routePlanner-private-data/certificates}/route-planner-dev/routing.localtest.me.key
+        target: /certificates/routing.localtest.me.key
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DEV_CERTIFICATES_DIR:-../jdc.routePlanner-private-data/certificates}/route-planner-dev/routing-api.localtest.me.crt
+        target: /certificates/routing-api.localtest.me.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DEV_CERTIFICATES_DIR:-../jdc.routePlanner-private-data/certificates}/route-planner-dev/routing-api.localtest.me.key
+        target: /certificates/routing-api.localtest.me.key
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       - routeplanner-ui
       - routeplanner-api
@@ -186,6 +214,8 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    cap_add:
+      - DAC_READ_SEARCH
     restart: unless-stopped
 
   routeplanner-ui:

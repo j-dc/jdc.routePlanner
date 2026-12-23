@@ -74,9 +74,9 @@ public static class InputCsvStore
             {
                 var fields = parser.ReadFields();
                 recordNumber++;
-                if (fields is null || fields.Length != ExpectedHeaders.Length ||
-                    !int.TryParse(fields[6].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var count) || count < 1)
+                if (fields is null || fields.Length != ExpectedHeaders.Length)
                     throw new InvalidDataException($"CSV-record {recordNumber} heeft geen geldig positief aantal pakketten.");
+                var count = ParsePackageCount(fields[6], recordNumber);
                 if (count > capacity)
                     throw new InvalidDataException($"CSV-record {recordNumber} bevat meer pakketten dan de capaciteit.");
                 rows.Add(new DeliveryCsvRow(recordNumber, fields[1], fields[2], fields[3], fields[4], fields[5],
@@ -142,7 +142,9 @@ public static class InputCsvStore
                 {
                     throw new InvalidDataException($"CSV record {recordNumber} is missing a required address field.");
                 }
+                ParsePackageCount(fields[6], recordNumber);
             }
+
             if (recordNumber == 1)
             {
                 throw new InvalidDataException("The input CSV must contain at least one delivery.");
@@ -174,5 +176,12 @@ public static class InputCsvStore
         {
             if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
         }
+    }
+
+    private static int ParsePackageCount(string value, int recordNumber)
+    {
+        if (!int.TryParse(value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var count) || count < 1)
+            throw new InvalidDataException($"CSV-record {recordNumber} heeft geen geldig positief aantal pakketten.");
+        return count;
     }
 }

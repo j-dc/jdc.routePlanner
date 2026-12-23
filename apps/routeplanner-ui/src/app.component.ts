@@ -94,6 +94,9 @@ export class AppComponent implements OnInit, OnDestroy {
   csvHeaders: string[] = [];
   csvRows: string[][] = [];
   columns: Record<AddressColumn, string> = { straat: '', 'nr.': '', postcode: '', gemeente: '' };
+  packageCountColumn = '';
+  invalidPackageCountRecords: number[] = [];
+  defaultInvalidPackageCounts = false;
   uploading = false;
   inputError = '';
   inputMessage = '';
@@ -169,6 +172,9 @@ export class AppComponent implements OnInit, OnDestroy {
     this.csvHeaders = [];
     this.csvRows = [];
     this.columns = { straat: '', 'nr.': '', postcode: '', gemeente: '' };
+    this.packageCountColumn = '';
+    this.invalidPackageCountRecords = [];
+    this.defaultInvalidPackageCounts = false;
     this.inputError = '';
     this.inputMessage = '';
     this.errorMessage = '';
@@ -287,6 +293,9 @@ export class AppComponent implements OnInit, OnDestroy {
     this.csvHeaders = [];
     this.csvRows = [];
     this.columns = { straat: '', 'nr.': '', postcode: '', gemeente: '' };
+    this.packageCountColumn = '';
+    this.invalidPackageCountRecords = [];
+    this.defaultInvalidPackageCounts = false;
     this.inputError = '';
     this.inputMessage = '';
     if (!file) return;
@@ -316,6 +325,8 @@ export class AppComponent implements OnInit, OnDestroy {
         const index = headers.findIndex(header => header.trim().toLowerCase() === column.key);
         if (index >= 0) this.columns[column.key] = String(index);
       }
+      const packageCountIndex = headers.findIndex(header => header.trim() === 'aantal');
+      this.setPackageCountColumn(packageCountIndex < 0 ? '' : String(packageCountIndex));
     } catch (error) {
       if (selection === this.fileSelection) {
         this.inputError = error instanceof Error && error.name !== 'TypeError'
@@ -329,8 +340,22 @@ export class AppComponent implements OnInit, OnDestroy {
     return values.every(value => value !== '') && new Set(values).size === values.length;
   }
 
+  setPackageCountColumn(column: string): void {
+    this.packageCountColumn = column;
+    this.invalidPackageCountRecords = this.csvRows
+      .map((row, index) => this.validPackageCount(column === '' ? '' : row[Number(column)]) ? 0 : index + 2)
+      .filter(record => record !== 0);
+  }
+
+  private validPackageCount(value: string): boolean {
+    const trimmed = value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+    const count = Number(trimmed);
+    return /^[0-9]+$/.test(trimmed) && count >= 1 && count <= 2147483647;
+  }
+
   uploadCsv(): void {
-    if (!this.mappingValid || !this.csvRows.length || this.uploading) return;
+    if (!this.mappingValid || !this.csvRows.length || this.uploading ||
+        (this.invalidPackageCountRecords.length > 0 && !this.defaultInvalidPackageCounts)) return;
     const missingIndex = this.csvRows.findIndex(row => this.addressColumns.some(column => !row[Number(this.columns[column.key])].trim()));
     if (missingIndex >= 0) {
       this.inputError = `CSV-record ${missingIndex + 2} mist een verplicht adresveld.`;
@@ -338,9 +363,13 @@ export class AppComponent implements OnInit, OnDestroy {
     }
     const indices = this.outputHeaders.map(header => {
       if (header in this.columns) return Number(this.columns[header as AddressColumn]);
+      if (header === 'aantal') return this.packageCountColumn === '' ? -1 : Number(this.packageCountColumn);
       return this.csvHeaders.findIndex(source => source.trim() === header);
     });
-    const csv = Papa.unparse({ fields: this.outputHeaders, data: this.csvRows.map(row => indices.map(index => index < 0 ? '' : row[index])) },
+    const csv = Papa.unparse({ fields: this.outputHeaders, data: this.csvRows.map(row => indices.map((index, outputIndex) => {
+      const value = index < 0 ? '' : row[index];
+      return this.outputHeaders[outputIndex] === 'aantal' && this.defaultInvalidPackageCounts && !this.validPackageCount(value) ? '1' : value;
+    })) },
       { delimiter: ';', newline: '\r\n' });
     this.uploading = true;
     this.inputError = '';

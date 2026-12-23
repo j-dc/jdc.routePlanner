@@ -1,0 +1,24 @@
+name: jdc-route-planner-certificates
+
+services:
+  dev-certificates:
+    build:
+      context: .
+      dockerfile: containers/dev-certificates/Dockerfile
+    volumes:
+      - type: bind
+        source: ${DEV_CERTIFICATES_DIR:?Set DEV_CERTIFICATES_DIR to an existing private directory}
+        target: /certificates
+        bind:
+          create_host_path: false
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true

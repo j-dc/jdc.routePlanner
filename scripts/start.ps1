@@ -50,5 +50,5 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Output 'Services are starting in the background.'
-Write-Output 'Review website: http://routing.localtest.me'
-Write-Output 'Review API: http://routing-api.localtest.me'
+Write-Output 'Review website: https://routing.localtest.me'
+Write-Output 'Review API: https://routing-api.localtest.me'
