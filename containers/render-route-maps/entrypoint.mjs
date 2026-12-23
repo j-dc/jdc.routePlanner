@@ -17,7 +17,10 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 
 async function snapshot() {
   const response = await fetch(`${api}/api/versions/${version}/driver-pdf-data`, { signal: AbortSignal.timeout(600000) });
-  if (!response.ok) throw new Error('Actuele routegegevens zijn niet beschikbaar.');
+  if (!response.ok) {
+    console.error(`De route-API antwoordde met HTTP ${response.status}.`);
+    throw new Error('Actuele routegegevens zijn niet beschikbaar.');
+  }
   return Buffer.from(await response.arrayBuffer());
 }
 
@@ -101,7 +104,9 @@ try {
   }
   console.log('Routekaarten voltooid.');
 } catch (error) {
-  console.error(`Routekaarten konden niet worden gerenderd bij ${phase} (${error.name}).`);
+  const code = error.cause?.code;
+  const diagnostic = typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,40}$/.test(code) ? `, oorzaak: ${code}` : '';
+  console.error(`Routekaarten konden niet worden gerenderd bij ${phase} (${error.name}${diagnostic}).`);
   process.exitCode = 1;
 } finally {
   if (browser) await browser.close();

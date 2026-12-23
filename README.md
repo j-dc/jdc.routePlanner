@@ -153,6 +153,8 @@ De kaart toont actuele berekende routes per chauffeur in een eigen kleur, inclus
 
 **Render route kaarten** start via `POST /api/versions/<sleutel>/route-maps` de kortlopende `render-route-maps`-container; `GET` op hetzelfde pad geeft de status. De browser opent de bestaande website, selecteert achtereenvolgens elke chauffeur en slaat de kaart met OpenStreetMap-attributie op als `OUTPUT_DATA_DIR/<sleutel>/route-maps/chauffeur-<nummer>.png`. De container gebruikt publieke OpenStreetMap-tegels: de tegelserver ontvangt zijn IP-adres en het bekeken kaartgebied. De afbeeldingen bevatten afgeleide locatiegegevens en moeten buiten de repository worden beveiligd. Een volledige geslaagde generatie vervangt de vorige; bij een fout of gewijzigde planning blijft de vorige generatie behouden. Bouw de images met `setup.ps1` en bereid de jobcontainer voor met `start.ps1` of `reviewAddresses.ps1`. De broker start uitsluitend de vaste Compose-job; de browsercontainer heeft geen Docker-socket. Chromium draait met `--no-sandbox` als niet-rootgebruiker in een container met `no-new-privileges` en zonder Linux-capabilities; gebruik deze functie uitsluitend in een vertrouwde lokale omgeving.
 
+Bij een mislukte rendering toont `docker logs --tail 50 jdc-route-planner-render-route-maps-1` de fase en, indien beschikbaar, een netwerkfoutcode of HTTP-status, zonder de API-respons met routegegevens te loggen.
+
 De browsertests gebruiken synthetische gegevens, lokale tegelstubs en tijdelijke opslag, zonder privégegevens of Docker-socket. Bouw de images en voer de tests vanuit de repository-root uit:
 
 ```powershell

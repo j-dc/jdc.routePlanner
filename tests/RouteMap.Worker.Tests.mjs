@@ -16,6 +16,7 @@ const records = [2, 3].map((number, index) => ({
 const snapshot = { version: 'legacy', routes: [{ driver: 1 }, { driver: 2 }], locations: [], deliveries: [] };
 let snapshotReads = 0;
 let changeSnapshot = false;
+let failSnapshot = false;
 const responses = {
   '/api/versions': ['legacy'],
   '/api/versions/legacy/address-check': { state: 'completed' },
@@ -39,6 +40,10 @@ const server = createServer(async (request, response) => {
     response.setHeader('access-control-allow-origin', 'http://routeplanner-ui:8080');
     response.setHeader('content-type', 'application/json');
     if (path === '/api/versions/legacy/driver-pdf-data') {
+      if (failSnapshot) {
+        response.writeHead(503);
+        return response.end('private-test-data');
+      }
       snapshotReads++;
       return response.end(JSON.stringify(changeSnapshot && snapshotReads > 1 ? { ...snapshot, changed: true } : snapshot));
     }
@@ -93,6 +98,13 @@ test('browser job publishes one map per driver and preserves previous output if 
     assert.equal(manifest.maps['2'], hash(await readFile('/output/legacy/route-maps/chauffeur-2.png')));
     assert.equal(original.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
     assert.notDeepEqual(original, await readFile('/output/legacy/route-maps/chauffeur-2.png'));
+    failSnapshot = true;
+    const unavailable = await runWorker();
+    assert.equal(unavailable.code, 1, unavailable.output);
+    assert.match(unavailable.output, /route-API antwoordde met HTTP 503/);
+    assert.doesNotMatch(unavailable.output, /private-test-data/);
+    assert.deepEqual(await readFile('/output/legacy/route-maps/chauffeur-1.png'), original);
+    failSnapshot = false;
     snapshotReads = 0;
     changeSnapshot = true;
     const stale = await runWorker();
@@ -102,4 +114,12 @@ test('browser job publishes one map per driver and preserves previous output if 
   } finally {
     await new Promise(resolve => server.close(resolve));
   }
+});
+
+test('browser job reports a network error without exposing route data', async () => {
+  await mkdir('/output/legacy', { recursive: true });
+  await writeFile('/jobs/route-map-version', 'legacy');
+  const result = await runWorker();
+  assert.equal(result.code, 1, result.output);
+  assert.match(result.output, /routegegevens ophalen \(TypeError, oorzaak: ECONNREFUSED\)/);
 });
