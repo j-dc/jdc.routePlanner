@@ -67,10 +67,6 @@ type AddressColumn = 'straat' | 'nr.' | 'postcode' | 'gemeente';
 type ExtraColumn = 'rit' | 'naam' | 'bellen' | 'Opmerking' | 'opmerking' | 'klas';
 type InputPhase = 'name' | 'file' | 'address' | 'extras';
 
-function emptyExtraMappings(): Record<ExtraColumn, string> {
-  return { rit: '', naam: '', bellen: '', Opmerking: '', opmerking: '', klas: '' };
-}
-
 @Component({
   selector: 'app-root',
   standalone: true,
@@ -87,14 +83,6 @@ export class AppComponent implements OnInit, OnDestroy {
     { key: 'nr.', label: 'Huisnummer' },
     { key: 'postcode', label: 'Postcode' },
     { key: 'gemeente', label: 'Gemeente' },
-  ];
-  readonly extraColumns: { key: ExtraColumn; label: string }[] = [
-    { key: 'rit', label: 'Rit' },
-    { key: 'naam', label: 'Naam' },
-    { key: 'bellen', label: 'Bellen' },
-    { key: 'Opmerking', label: 'Opmerking (hoofdletter)' },
-    { key: 'opmerking', label: 'opmerking (kleine letter)' },
-    { key: 'klas', label: 'Klas' },
   ];
   private readonly outputHeaders: (AddressColumn | ExtraColumn | 'aantal')[] =
     ['rit', 'naam', 'straat', 'nr.', 'postcode', 'gemeente', 'aantal', 'bellen', 'Opmerking', 'opmerking', 'klas'];
@@ -114,7 +102,7 @@ export class AppComponent implements OnInit, OnDestroy {
   csvHeaders: string[] = [];
   csvRows: string[][] = [];
   columns: Record<AddressColumn, string> = { straat: '', 'nr.': '', postcode: '', gemeente: '' };
-  extraMappings = emptyExtraMappings();
+  commentColumn = '';
   packageCountColumn = '';
   invalidPackageCountRecords: number[] = [];
   defaultInvalidPackageCounts = false;
@@ -198,7 +186,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.csvHeaders = [];
     this.csvRows = [];
     this.columns = { straat: '', 'nr.': '', postcode: '', gemeente: '' };
-    this.extraMappings = emptyExtraMappings();
+    this.commentColumn = '';
     this.packageCountColumn = '';
     this.invalidPackageCountRecords = [];
     this.defaultInvalidPackageCounts = false;
@@ -376,7 +364,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.csvHeaders = [];
     this.csvRows = [];
     this.columns = { straat: '', 'nr.': '', postcode: '', gemeente: '' };
-    this.extraMappings = emptyExtraMappings();
+    this.commentColumn = '';
     this.packageCountColumn = '';
     this.invalidPackageCountRecords = [];
     this.defaultInvalidPackageCounts = false;
@@ -409,10 +397,8 @@ export class AppComponent implements OnInit, OnDestroy {
         const index = headers.findIndex(header => header.trim().toLowerCase() === column.key);
         if (index >= 0) this.columns[column.key] = String(index);
       }
-      for (const column of this.extraColumns) {
-        const index = headers.findIndex(header => header.trim() === column.key);
-        if (index >= 0) this.extraMappings[column.key] = String(index);
-      }
+      const commentIndex = headers.findIndex(header => header.trim() === 'Opmerking');
+      this.commentColumn = commentIndex < 0 ? '' : String(commentIndex);
       const packageCountIndex = headers.findIndex(header => header.trim() === 'aantal');
       this.setPackageCountColumn(packageCountIndex < 0 ? '' : String(packageCountIndex));
       this.inputPhase = 'address';
@@ -469,8 +455,8 @@ export class AppComponent implements OnInit, OnDestroy {
         return Number(this.columns[header]);
       }
       if (header === 'aantal') return this.packageCountColumn === '' ? -1 : Number(this.packageCountColumn);
-      const selected = this.extraMappings[header];
-      return selected === '' ? -1 : Number(selected);
+      if (header === 'Opmerking') return this.commentColumn === '' ? -1 : Number(this.commentColumn);
+      return this.csvHeaders.findIndex(source => source.trim() === header);
     });
     const csv = Papa.unparse({ fields: this.outputHeaders, data: this.csvRows.map(row => indices.map((index, outputIndex) => {
       const value = index < 0 ? '' : row[index];

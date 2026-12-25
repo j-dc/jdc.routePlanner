@@ -91,14 +91,14 @@
             <option *ngFor="let header of csvHeaders; let index = index" [value]="index">{{ header || 'Naamloze kolom' }} ({{ index + 1 }})</option>
           </select>
         </label>
-        <label *ngFor="let column of extraColumns" [for]="'extra-column-' + column.key">{{ column.label }}
-          <select [id]="'extra-column-' + column.key" [(ngModel)]="extraMappings[column.key]" [disabled]="uploading">
+        <label for="extra-column-Opmerking">Opmerking
+          <select id="extra-column-Opmerking" [(ngModel)]="commentColumn" [disabled]="uploading">
             <option value="">Geen kolom</option>
             <option *ngFor="let header of csvHeaders; let index = index" [value]="index">{{ header || 'Naamloze kolom' }} ({{ index + 1 }})</option>
           </select>
         </label>
       </div>
-      <p class="mapping-note">Herkende kolommen zijn vooraf geselecteerd. Niet-geselecteerde extra kolommen blijven leeg.</p>
+      <p class="mapping-note">Herkende kolommen zijn vooraf geselecteerd. De overige herkende CSV-kolommen blijven behouden.</p>
       <label class="package-count-default">
         <input type="checkbox" [(ngModel)]="defaultInvalidPackageCounts" [disabled]="uploading">
         Ontbrekende of ongeldige aantallen vervangen door 1

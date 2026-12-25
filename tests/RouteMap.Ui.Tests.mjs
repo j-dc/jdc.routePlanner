@@ -76,8 +76,8 @@ test('CSV field selection validates and optionally defaults invalid package coun
     assert.equal(await page.getByRole('heading', { name: 'Extra kolommen' }).count(), 0);
     await previous.click();
     const counts = ['', '0', '-1', '1.5', '2147483648', '\uFEFF2', '2', '2147483647', '\u00852\u0085'];
-    const csv = ['straat;nr.;postcode;gemeente;aantal;alternatief;aflevernaam;rit;Opmerking;opmerking',
-      ...counts.map((count, index) => `Teststraat;${index + 1};1000;Teststad;${count};3;Bewoner;A;Groot;klein`)].join('\n');
+    const csv = ['straat;nr.;postcode;gemeente;aantal;alternatief;naam;rit;Opmerking;opmerking;bellen;klas',
+      ...counts.map((count, index) => `Teststraat;${index + 1};1000;Teststad;${count};3;Bewoner;A;Groot;klein;ja;K1`)].join('\n');
     await file.setInputFiles({ name: 'test.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
     await page.getByRole('heading', { name: 'Adreskolommen' }).waitFor();
     assert.equal(await page.getByRole('heading', { name: 'Voorbeeld' }).isVisible(), true);
@@ -90,12 +90,14 @@ test('CSV field selection validates and optionally defaults invalid package coun
     await page.getByLabel('Huisnummer').selectOption('1');
     await next.click();
     await page.getByRole('heading', { name: 'Extra kolommen' }).waitFor();
+    assert.equal(await page.locator('.column-mapping select').count(), 2);
+    for (const column of ['rit', 'naam', 'bellen', 'opmerking', 'klas'])
+      assert.equal(await page.locator(`[id="extra-column-${column}"]`).count(), 0);
     const warning = page.locator('.input-layout .error-notice');
     await warning.waitFor();
     assert.match(await warning.textContent(), /CSV-record 2.*6 levering/);
     assert.equal(await page.getByRole('button', { name: 'Invoer opslaan' }).isDisabled(), true);
     await page.locator('#package-count-column').selectOption('5');
-    await page.locator('#extra-column-naam').selectOption('6');
     assert.equal(await warning.count(), 0);
     await previous.click();
     await previous.click();
@@ -106,7 +108,7 @@ test('CSV field selection validates and optionally defaults invalid package coun
     await next.click();
     await next.click();
     assert.equal(await page.locator('#package-count-column').inputValue(), '5');
-    assert.equal(await page.locator('#extra-column-naam').inputValue(), '6');
+    assert.equal(await page.locator('#extra-column-Opmerking').inputValue(), '8');
     assert.equal(await page.getByRole('button', { name: 'Invoer opslaan' }).isEnabled(), true);
     failNextUpload = true;
     await page.getByRole('button', { name: 'Invoer opslaan' }).click();
@@ -124,8 +126,8 @@ test('CSV field selection validates and optionally defaults invalid package coun
     await toast.waitFor({ state: 'hidden', timeout: 7000 });
     assert.equal(uploads[0].name, 'Route middag');
     assert.deepEqual(uploads[0].csv.split('\r\n').slice(1).map(row => row.split(';')[6]), Array(9).fill('3'));
-    assert.deepEqual(uploads[0].csv.split('\r\n')[1].split(';').filter((_, index) => [0, 1, 8, 9].includes(index)),
-      ['A', 'Bewoner', 'Groot', 'klein']);
+    assert.deepEqual(uploads[0].csv.split('\r\n')[1].split(';').filter((_, index) => [0, 1, 7, 8, 9, 10].includes(index)),
+      ['A', 'Bewoner', 'ja', 'Groot', 'klein', 'K1']);
     await page.locator('#version-select').selectOption('new');
     await versionName.fill('route middag');
     assert.match(await page.locator('#version-name-help + .error-notice').textContent(), /bestaat al/);
