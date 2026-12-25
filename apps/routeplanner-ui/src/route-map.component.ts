@@ -355,7 +355,7 @@ export class RouteMapComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.geometryData = null;
     this.geometrySource.clear();
     this.startSource.clear();
-    this.geometrySubscription = this.http.get<object>(`${environment.reviewApiUrl}/api/versions/${this.version}/osm-geometry`).subscribe({
+    this.geometrySubscription = this.http.get<object>(`${environment.reviewApiUrl}/api/versions/${encodeURIComponent(this.version)}/osm-geometry`).subscribe({
       next: data => {
         this.geometryData = data;
         this.updateGeometry();
@@ -375,7 +375,7 @@ export class RouteMapComponent implements AfterViewInit, OnChanges, OnDestroy {
     this.statusSubscription?.unsubscribe();
     if (this.statusTimer !== null) clearTimeout(this.statusTimer);
     this.geometryStarting = true;
-    this.startSubscription = this.http.post<{ state: string }>(`${environment.reviewApiUrl}/api/versions/${this.version}/osm-geometry`, {}).subscribe({
+    this.startSubscription = this.http.post<{ state: string }>(`${environment.reviewApiUrl}/api/versions/${encodeURIComponent(this.version)}/osm-geometry`, {}).subscribe({
       next: () => {
         this.geometryStarting = false;
         this.geometryRunning = true;
@@ -392,7 +392,7 @@ export class RouteMapComponent implements AfterViewInit, OnChanges, OnDestroy {
 
   private checkGeometryStatus(initial: boolean): void {
     this.statusSubscription?.unsubscribe();
-    this.statusSubscription = this.http.get<{ state: string }>(`${environment.reviewApiUrl}/api/versions/${this.version}/osm-geometry/status`).subscribe({
+    this.statusSubscription = this.http.get<{ state: string }>(`${environment.reviewApiUrl}/api/versions/${encodeURIComponent(this.version)}/osm-geometry/status`).subscribe({
       next: status => {
         if (status.state === 'running') {
           this.geometryRunning = true;

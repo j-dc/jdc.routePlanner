@@ -3,11 +3,11 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { getRouteGeometry } from './geometry.mjs';
+import { validVersion } from './version-name.mjs';
 
 const outputDirectory = process.env.ROUTE_OUTPUT_DIR || '/output';
 const valhallaUrl = process.env.ROUTE_VALHALLA_URL || 'http://valhalla:8002/';
 let runningVersion = null;
-const validVersion = version => /^(legacy|\d{8}T\d{13}Z)$/.test(version);
 const pathFor = version => join(outputDirectory, version, 'routes-status.json');
 
 async function writeStatus(version, status) {
@@ -30,7 +30,8 @@ const server = createServer(async (request, response) => {
   try {
     if (request.method === 'GET' && request.url === '/health') return reply(response, 200, { state: 'ok' });
     if (request.method === 'GET' && request.url.startsWith('/geometry/')) {
-      const version = request.url.slice('/geometry/'.length);
+      let version;
+      try { version = decodeURIComponent(request.url.slice('/geometry/'.length)); } catch { return reply(response, 404, {}); }
       if (!validVersion(version)) return reply(response, 404, {});
       const disconnected = new AbortController();
       response.on('close', () => disconnected.abort());
@@ -44,7 +45,8 @@ const server = createServer(async (request, response) => {
       }
     }
     if (request.method === 'GET' && request.url.startsWith('/status/')) {
-      const version = request.url.slice('/status/'.length);
+      let version;
+      try { version = decodeURIComponent(request.url.slice('/status/'.length)); } catch { return reply(response, 404, {}); }
       if (!validVersion(version)) return reply(response, 404, {});
       if (runningVersion) return reply(response, 200, { state: runningVersion === version ? 'running' : 'busy' });
       let status;

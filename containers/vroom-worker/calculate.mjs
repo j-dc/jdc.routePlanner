@@ -138,8 +138,8 @@ async function calculate() {
     const trips = solveTrips(indices, 1);
     return [driver, trips.flatMap((trip, index) => index ? [0, ...trip] : trip)];
   });
-  const matrixStatus = await fetch(new URL(`api/versions/${version}/matrix-calculation`, apiUrl), { signal: AbortSignal.timeout(15000) });
-  const settingsResponse = await fetch(new URL(`api/versions/${version}/settings`, apiUrl), { signal: AbortSignal.timeout(15000) });
+  const matrixStatus = await fetch(new URL(`api/versions/${encodeURIComponent(version)}/matrix-calculation`, apiUrl), { signal: AbortSignal.timeout(15000) });
+  const settingsResponse = await fetch(new URL(`api/versions/${encodeURIComponent(version)}/settings`, apiUrl), { signal: AbortSignal.timeout(15000) });
   if (!matrixStatus.ok || !settingsResponse.ok) fail('De actuele matrix of instellingen konden niet worden gecontroleerd.');
   const status = await matrixStatus.json();
   const settings = await settingsResponse.json();

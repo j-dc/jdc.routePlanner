@@ -1,5 +1,4 @@
 """Internal HTTP worker. Only the API is contacted; rendering itself is offline."""
-import datetime
 import hashlib
 import json
 import logging
@@ -10,6 +9,7 @@ import re
 import shutil
 import threading
 import urllib.request
+import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -56,13 +56,9 @@ def load_route_maps(snapshot, snapshot_bytes, directory):
 def valid_version(value):
     if value == "legacy":
         return True
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{8}T[0-9]{13}Z", value):
-        return False
-    try:
-        datetime.datetime.strptime(value[:21], "%Y%m%dT%H%M%S%f")
-        return True
-    except ValueError:
-        return False
+    return (isinstance(value, str)
+            and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9 _-]{0,62}[A-Za-z0-9])?", value) is not None
+            and re.fullmatch(r"(?:new|legacy|con|prn|aux|nul|com[1-9]|lpt[1-9])", value, re.IGNORECASE) is None)
 
 
 def write_status(version, status):
@@ -90,7 +86,7 @@ def read_status(version):
 
 
 def api_get(version, endpoint):
-    request = urllib.request.Request(f"{API_URL}/api/versions/{version}/{endpoint}",
+    request = urllib.request.Request(f"{API_URL}/api/versions/{urllib.parse.quote(version, safe='')}/{endpoint}",
                                      headers={"Accept": "application/json"})
     with urllib.request.urlopen(request, timeout=600) as response:
         return response.read()
@@ -177,7 +173,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/health":
             return self.reply(200, {"state": "ok"})
         if self.path.startswith("/status/"):
-            version = self.path[len("/status/"):]
+            version = urllib.parse.unquote(self.path[len("/status/"):])
             if not valid_version(version):
                 return self.reply(400, {"state": "failed", "message": "Ongeldige versie."})
             try:

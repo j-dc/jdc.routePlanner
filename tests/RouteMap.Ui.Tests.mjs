@@ -29,8 +29,9 @@ test('CSV field selection validates and optionally defaults invalid package coun
     const page = await browser.newPage();
     const uploads = [];
     await page.route('https://routing-api.localtest.me/**', route => {
-      if (route.request().method() === 'POST') uploads.push(route.request().postData());
-      const body = route.request().method() === 'POST' ? { id: '20260101T0000000000000Z' } : [];
+      const name = new URL(route.request().url()).searchParams.get('name');
+      if (route.request().method() === 'POST') uploads.push({ csv: route.request().postData(), name });
+      const body = route.request().method() === 'POST' ? { id: name } : [];
       return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(body) });
     });
     await page.goto('http://127.0.0.1:18090/');
@@ -44,32 +45,41 @@ test('CSV field selection validates and optionally defaults invalid package coun
     assert.equal(await page.getByRole('button', { name: 'Invoer opslaan' }).isDisabled(), true);
     await page.locator('#package-count-column').selectOption('5');
     assert.equal(await warning.count(), 0);
+    await page.locator('#version-name').fill('../onveilig');
+    assert.equal(await page.getByRole('button', { name: 'Invoer opslaan' }).isDisabled(), true);
+    await page.locator('#version-name').fill('Route middag');
     assert.equal(await page.getByRole('button', { name: 'Invoer opslaan' }).isEnabled(), true);
     await page.getByRole('button', { name: 'Invoer opslaan' }).click();
     await page.getByRole('heading', { name: 'Invoer opgeslagen' }).waitFor();
-    assert.deepEqual(uploads[0].split('\r\n').slice(1).map(row => row.split(';')[6]), Array(9).fill('3'));
+    assert.equal(uploads[0].name, 'Route middag');
+    assert.deepEqual(uploads[0].csv.split('\r\n').slice(1).map(row => row.split(';')[6]), Array(9).fill('3'));
     await page.locator('#version-select').selectOption('new');
     await page.locator('#csv-file').setInputFiles({ name: 'test.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
     await warning.waitFor();
+    await page.locator('#version-name').fill('route middag');
+    assert.match(await page.locator('#version-name-help + .error-notice').textContent(), /bestaat al/);
+    assert.equal(await page.getByRole('button', { name: 'Invoer opslaan' }).isDisabled(), true);
+    await page.locator('#version-name').fill('Route ochtend');
     await page.locator('#package-count-column').selectOption('4');
     await page.getByLabel('Ontbrekende of ongeldige aantallen vervangen door 1').check();
     assert.match(await page.locator('.input-layout .success-notice').textContent(), /6 levering.*op 1/);
     await page.getByRole('button', { name: 'Invoer opslaan' }).click();
     await page.getByRole('heading', { name: 'Invoer opgeslagen' }).waitFor();
-    assert.deepEqual(uploads[1].split('\r\n').slice(1).map(row => row.split(';')[6]),
+    assert.deepEqual(uploads[1].csv.split('\r\n').slice(1).map(row => row.split(';')[6]),
       ['1', '1', '1', '1', '1', '1', '2', '2147483647', '\u00852\u0085']);
 
     await page.locator('#version-select').selectOption('new');
     const missing = 'straat;nr.;postcode;gemeente\nTeststraat;1;1000;Teststad';
     await page.locator('#csv-file').setInputFiles({ name: 'zonder-aantal.csv', mimeType: 'text/csv', buffer: Buffer.from(missing) });
     await warning.waitFor();
+    await page.locator('#version-name').fill('Route avond');
     assert.match(await warning.textContent(), /CSV-record 2/);
     assert.equal(await page.getByLabel('Ontbrekende of ongeldige aantallen vervangen door 1').isChecked(), false);
     assert.equal(await page.getByRole('button', { name: 'Invoer opslaan' }).isDisabled(), true);
     await page.getByLabel('Ontbrekende of ongeldige aantallen vervangen door 1').check();
     await page.getByRole('button', { name: 'Invoer opslaan' }).click();
     await page.getByRole('heading', { name: 'Invoer opgeslagen' }).waitFor();
-    assert.equal(uploads[2].split('\r\n')[1].split(';')[6], '1');
+    assert.equal(uploads[2].csv.split('\r\n')[1].split(';')[6], '1');
   } finally {
     await browser.close();
     await new Promise(resolve => server.close(resolve));

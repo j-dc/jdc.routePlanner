@@ -3,7 +3,7 @@ import { chmod, readFile, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { after, before, test } from 'node:test';
 
-const version = '20261117T1234561234567Z';
+const version = 'School feest 2027';
 const otherVersion = '20261117T1234571234567Z';
 const socketPath = '/var/run/docker.sock';
 const containerId = 'a'.repeat(64);
@@ -92,7 +92,7 @@ test('only the configured service can start and duplicate starts are rejected', 
   assert.equal((await (await fetch(broker(`/status/${otherVersion}`))).json()).state, 'busy');
   assert.equal((await fetch(broker(`/start/${otherVersion}`), { method: 'POST' })).status, 409);
   assert.equal(starts, 1);
-  assert.equal((await fetch(broker('/start/invalid'), { method: 'POST' })).status, 404);
+  assert.equal((await fetch(broker('/start/ongeldig!'), { method: 'POST' })).status, 404);
 });
 
 test('geometry starts after geocoding and completion waits for it', async () => {

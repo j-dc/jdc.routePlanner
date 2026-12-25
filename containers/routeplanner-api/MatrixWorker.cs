@@ -196,9 +196,9 @@ public static class MatrixWorker
                     distances[sourceIndex][targetIndex] = uniqueDistances[locationIndices[sourceIndex]][locationIndices[targetIndex]];
                 }
             }
-            var currentReview = await api.GetFromJsonAsync<ReviewDocument>($"api/versions/{request.Version}/review", cancellationToken)
+            var currentReview = await api.GetFromJsonAsync<ReviewDocument>($"api/versions/{Uri.EscapeDataString(request.Version)}/review", cancellationToken)
                 ?? throw new InvalidDataException("De review is niet beschikbaar.");
-            var currentSettings = await api.GetFromJsonAsync<SettingsDocument>($"api/versions/{request.Version}/settings", cancellationToken)
+            var currentSettings = await api.GetFromJsonAsync<SettingsDocument>($"api/versions/{Uri.EscapeDataString(request.Version)}/settings", cancellationToken)
                 ?? throw new InvalidDataException("De instellingen zijn niet beschikbaar.");
             var current = CreateRequest(request.Version, currentReview, currentSettings);
             if (current.ReviewFingerprint != request.ReviewFingerprint || current.ReviewUpdatedAtUtc != request.ReviewUpdatedAtUtc ||

@@ -15,6 +15,7 @@ $expectedHeaders = [string[]]@(
 $parser = $null
 
 try {
+    Import-Module (Join-Path $PSScriptRoot 'VersionName.psm1') -Force
     if ([string]::IsNullOrWhiteSpace($inputPath) -or [string]::IsNullOrWhiteSpace($reportPath)) {
         throw 'Input and report paths must be configured.'
     }
@@ -27,12 +28,10 @@ try {
     if ([string]::IsNullOrEmpty($version)) {
         $version = 'legacy'
     }
-    if ($version -ne 'legacy') {
-        $parsedVersion = [datetimeoffset]::MinValue
-        if ($version -cnotmatch '^[0-9]{8}T[0-9]{13}Z$' -or
-            -not [datetimeoffset]::TryParseExact($version, "yyyyMMdd'T'HHmmssfffffff'Z'", [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsedVersion)) {
-            throw 'The input version must be a valid UTC timestamp.'
-        }
+    if (-not (Test-VersionName $version)) {
+        throw 'The input version name is invalid.'
+    }
+    if ($version -cne 'legacy') {
         $inputPath = Join-Path ([System.IO.Path]::GetDirectoryName($inputPath)) "ritten-$version.csv"
     }
     $reportDirectory = Join-Path ([System.IO.Path]::GetDirectoryName($reportPath)) $version

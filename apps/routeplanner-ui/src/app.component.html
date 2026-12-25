@@ -19,7 +19,7 @@
       <option value="new">Nieuwe versie</option>
       <option *ngFor="let version of versions" [value]="version">{{ versionLabel(version) }}</option>
     </select>
-    <span class="version-key" *ngIf="selectedVersion !== 'new' && selectedVersion !== 'legacy'">{{ selectedVersion }}</span>
+    <span class="version-key" *ngIf="selectedVersion !== 'new' && selectedVersion !== 'legacy' && versionLabel(selectedVersion) !== selectedVersion">{{ selectedVersion }}</span>
   </div>
   <div class="notice error-notice" *ngIf="versionError" role="alert">{{ versionError }}</div>
 
@@ -50,6 +50,12 @@
     <div class="input-heading">
       <div><p class="eyebrow">Stap 1</p><h2 id="input-title">Leveringen invoeren</h2></div>
       <span *ngIf="csvRows.length">{{ csvRows.length }} leveringen</span>
+    </div>
+    <div class="file-field">
+      <label for="version-name">Naam van de planningsversie</label>
+      <input id="version-name" type="text" [(ngModel)]="versionName" maxlength="64" [disabled]="uploading" aria-describedby="version-name-help">
+      <p id="version-name-help">Gebruik letters zonder accenten, cijfers, spaties, koppeltekens en underscores.</p>
+      <p class="notice error-notice" *ngIf="versionName && versionNameError" role="alert">{{ versionNameError }}</p>
     </div>
     <div class="file-field">
       <label for="csv-file">CSV-bestand</label>
@@ -96,7 +102,7 @@
           <tbody><tr *ngFor="let row of csvRows.slice(0, 10); let index = index"><th scope="row">{{ index + 2 }}</th><td *ngFor="let value of row">{{ value }}</td></tr></tbody>
         </table>
       </div>
-      <div class="input-actions"><button class="accept-button" type="button" (click)="uploadCsv()" [disabled]="!mappingValid || uploading || (invalidPackageCountRecords.length > 0 && !defaultInvalidPackageCounts)">{{ uploading ? 'Opslaan…' : 'Invoer opslaan' }}</button></div>
+      <div class="input-actions"><button class="accept-button" type="button" (click)="uploadCsv()" [disabled]="!!versionNameError || !mappingValid || uploading || (invalidPackageCountRecords.length > 0 && !defaultInvalidPackageCounts)">{{ uploading ? 'Opslaan…' : 'Invoer opslaan' }}</button></div>
     </ng-container>
   </section>
 

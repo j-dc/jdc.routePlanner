@@ -21,7 +21,8 @@ test('matrix worker batches, preserves indices, rejects failures and detects int
     records: locations.slice(1).map(location => ({ ...location, decision: 'accepted' }))
   };
   const settings = { startLocation: { label: 'Test', latitude: 50, longitude: 3 }, settings: {} };
-  const request = { version: 'legacy', reviewFingerprint: 'synthetic', reviewUpdatedAtUtc: updatedAt, locations };
+  const versionName = 'School feest 2027';
+  const request = { version: versionName, reviewFingerprint: 'synthetic', reviewUpdatedAtUtc: updatedAt, locations };
   let blocked = true;
   let release;
   let entered;
@@ -35,8 +36,8 @@ test('matrix worker batches, preserves indices, rejects failures and detects int
       if (!ready) res.writeHead(503);
       return res.end('{}');
     }
-    if (req.url === '/api/versions/legacy/review') return res.end(JSON.stringify(review));
-    if (req.url === '/api/versions/legacy/settings') return res.end(JSON.stringify(settings));
+    if (req.url === `/api/versions/${encodeURIComponent(versionName)}/review`) return res.end(JSON.stringify(review));
+    if (req.url === `/api/versions/${encodeURIComponent(versionName)}/settings`) return res.end(JSON.stringify(settings));
     if (req.url !== '/sources_to_targets') { res.writeHead(404); return res.end(); }
     let body = '';
     for await (const chunk of req) body += chunk;
@@ -68,7 +69,7 @@ test('matrix worker batches, preserves indices, rejects failures and detects int
     }
     throw new Error('Matrix worker did not become ready');
   }
-  async function state(version = 'legacy') {
+  async function state(version = versionName) {
     const response = await fetch(`${base}/status/${version}`);
     assert.equal(response.status, 200);
     return response.json();
@@ -102,7 +103,7 @@ test('matrix worker batches, preserves indices, rejects failures and detects int
     assert.equal((await start()).status, 409);
     release();
     await until('completed');
-    const output = JSON.parse(await readFile(join(directory, 'legacy', 'matrix.json'), 'utf8'));
+    const output = JSON.parse(await readFile(join(directory, versionName, 'matrix.json'), 'utf8'));
     assert.deepEqual(output.metadata.locations, locations);
     assert.equal(output.matrices.car.distances.length, 22);
     assert.ok(output.matrices.car.distances.every(row => row.length === 22));

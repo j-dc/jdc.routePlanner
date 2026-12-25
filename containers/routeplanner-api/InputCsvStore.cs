@@ -10,20 +10,24 @@ public sealed record DeliveryCsvRow(
     int CsvRecordNumber, string Name, string Street, string HouseNumber, string Postcode,
     string Municipality, int PackageCount, string Bellen, string RemarkUpper, string RemarkLower);
 
+public sealed class VersionAlreadyExistsException : Exception { }
+
 public static class InputCsvStore
 {
-    private const string VersionFormat = "yyyyMMdd'T'HHmmssfffffff'Z'";
+    private static readonly SemaphoreSlim VersionGate = new(1, 1);
     private static readonly string[] ExpectedHeaders =
     [
         "rit", "naam", "straat", "nr.", "postcode", "gemeente",
         "aantal", "bellen", "Opmerking", "opmerking", "klas"
     ];
 
-    public static bool IsVersion(string version) =>
-        version == "legacy" ||
-        (Regex.IsMatch(version, @"^\d{8}T\d{13}Z$") &&
-         DateTimeOffset.TryParseExact(version, VersionFormat, CultureInfo.InvariantCulture,
-             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out _));
+    public static bool IsVersion(string version) => version == "legacy" || IsNewVersionName(version);
+
+    public static bool IsNewVersionName(string? version) =>
+        version is not null &&
+        Regex.IsMatch(version, @"\A[A-Za-z0-9](?:[A-Za-z0-9 _-]{0,62}[A-Za-z0-9])?\z", RegexOptions.CultureInvariant) &&
+        !Regex.IsMatch(version, @"\A(?:new|legacy|con|prn|aux|nul|com[1-9]|lpt[1-9])\z",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public static string InputPath(string inputPath, string version) => version == "legacy"
         ? inputPath
@@ -41,6 +45,9 @@ public static class InputCsvStore
         if (File.Exists(inputPath)) versions.Add("legacy");
         return versions.ToArray();
     }
+
+    public static bool VersionExists(string inputPath, string version) =>
+        IsVersion(version) && ListVersions(inputPath).Contains(version, StringComparer.Ordinal);
 
     public static async Task<(string Hash, Dictionary<int, int> Counts, Dictionary<int, string> RouteLabels)> ReadPackageCountsAsync(
         string path, int capacity, CancellationToken cancellationToken)
@@ -92,8 +99,11 @@ public static class InputCsvStore
         }
     }
 
-    public static async Task<string> SaveAsync(Stream input, string inputPath, CancellationToken cancellationToken)
+    public static async Task<string> SaveAsync(
+        Stream input, string inputPath, string outputDirectory, string reviewPath, string version, CancellationToken cancellationToken)
     {
+        if (!IsNewVersionName(version))
+            throw new InvalidDataException("Kies een geldige versienaam van maximaal 64 tekens: letters zonder accenten, cijfers, spaties, koppeltekens en underscores. Begin en eindig met een letter of cijfer; gereserveerde namen zijn niet toegestaan.");
         using var buffer = new MemoryStream();
         var chunk = new byte[8192];
         int read;
@@ -160,17 +170,21 @@ public static class InputCsvStore
         try
         {
             await File.WriteAllTextAsync(temporaryPath, csv, new UTF8Encoding(false), cancellationToken);
-            for (var attempt = 0; attempt < 10; attempt++)
+            await VersionGate.WaitAsync(cancellationToken);
+            try
             {
-                var version = DateTimeOffset.UtcNow.ToString(VersionFormat, CultureInfo.InvariantCulture);
-                try
-                {
-                    File.Move(temporaryPath, InputPath(inputPath, version));
-                    return version;
-                }
-                catch (IOException) when (File.Exists(InputPath(inputPath, version))) { }
+                var existingInput = ListVersions(inputPath).Any(name => string.Equals(name, version, StringComparison.OrdinalIgnoreCase));
+                var existingOutput = Directory.Exists(outputDirectory) && Directory.EnumerateDirectories(outputDirectory)
+                    .Any(path => string.Equals(Path.GetFileName(path), version, StringComparison.OrdinalIgnoreCase));
+                var reviewDirectory = Path.GetDirectoryName(Path.GetFullPath(reviewPath))!;
+                var existingReview = Directory.Exists(reviewDirectory) && Directory.EnumerateFiles(reviewDirectory, "address-review-*.json")
+                    .Any(path => string.Equals(Path.GetFileName(path), $"address-review-{version}.json", StringComparison.OrdinalIgnoreCase));
+                if (existingInput || existingOutput || existingReview) throw new VersionAlreadyExistsException();
+                try { File.Move(temporaryPath, InputPath(inputPath, version)); }
+                catch (IOException) when (File.Exists(InputPath(inputPath, version))) { throw new VersionAlreadyExistsException(); }
+                return version;
             }
-            throw new IOException("Could not allocate a unique timestamp for the input CSV.");
+            finally { VersionGate.Release(); }
         }
         finally
         {

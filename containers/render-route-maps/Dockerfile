@@ -7,6 +7,7 @@ WORKDIR /app
 COPY containers/render-route-maps/package.json containers/render-route-maps/package-lock.json ./
 RUN npm ci --omit=dev
 COPY containers/render-route-maps/entrypoint.mjs ./
+COPY containers/version-name.mjs ./
 ENV HOME=/tmp
 USER 1654:1654
 CMD ["node", "/app/entrypoint.mjs"]

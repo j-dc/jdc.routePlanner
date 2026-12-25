@@ -34,7 +34,7 @@ test('API and VROOM worker produce complete routes from an actual saved matrix',
     const header = 'rit;naam;straat;nr.;postcode;gemeente;aantal;bellen;Opmerking;opmerking;klas';
     const csv = `${header}\n${Array.from({ length: 6 }, (_, index) =>
       `1;Test;Teststraat;${index + 1};8500;Teststad;2;;;;`).join('\n')}`;
-    const upload = await fetch(api, { method: 'POST', headers: { 'content-type': 'text/csv' }, body: csv });
+    const upload = await fetch(`${api}?name=School%20feest`, { method: 'POST', headers: { 'content-type': 'text/csv' }, body: csv });
     assert.equal(upload.status, 201);
     const { id: version } = await upload.json();
     const url = `${api}/${version}`;
@@ -116,9 +116,9 @@ test('API and VROOM worker produce complete routes from an actual saved matrix',
     assert.equal((await put('settings/serviceSeconds', { value: '120' })).status, 200);
     assert.equal((await (await fetch(`${url}/route-calculation`)).json()).state, 'stale');
     assert.equal((await fetch(`${url}/routes`)).status, 409);
-    for (const invalid of ['', '0', '-1', '1.5', 'onbekend']) {
+    for (const [index, invalid] of ['', '0', '-1', '1.5', 'onbekend'].entries()) {
       const badCsv = `${header}\n1;Test;Teststraat;1;8500;Teststad;${invalid};;;;`;
-      const badUpload = await fetch(api, { method: 'POST', headers: { 'content-type': 'text/csv' }, body: csv });
+      const badUpload = await fetch(`${api}?name=Oude%20invoer%20${index}`, { method: 'POST', headers: { 'content-type': 'text/csv' }, body: csv });
       assert.equal(badUpload.status, 201);
       const { id: badVersion } = await badUpload.json();
       await writeFile(`/input/ritten-${badVersion}.csv`, badCsv);

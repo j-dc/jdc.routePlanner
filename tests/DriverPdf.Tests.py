@@ -72,6 +72,36 @@ class DriverPdfTests(unittest.TestCase):
     def tearDown(self):
         self.directory.cleanup()
 
+    def test_named_versions_are_safe_and_encoded_in_api_requests(self):
+        for value in ("legacy", "School feest 2027", "20261117T1234561234567Z", "A"):
+            self.assertTrue(server.valid_version(value), value)
+        for value in ("../x", "test/name", "test\\name", "CON", "new", "Legacy", "test.",
+                      " test", "test ", "a\n", "a" * 65, "é"):
+            self.assertFalse(server.valid_version(value), value)
+        with mock.patch.object(server.urllib.request, "urlopen") as opener:
+            opener.return_value.__enter__.return_value.read.return_value = b"{}"
+            server.api_get("School feest 2027", "driver-pdf-data")
+            self.assertIn("/api/versions/School%20feest%202027/driver-pdf-data",
+                          opener.call_args.args[0].full_url)
+
+    def test_named_version_status_decodes_the_url(self):
+        with mock.patch.object(server, "ROOT", self.root), mock.patch.object(server, "ACTIVE", None):
+            server.write_status("School feest 2027", {"state": "completed"})
+            httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+            thread = threading.Thread(target=httpd.serve_forever)
+            thread.start()
+            try:
+                connection = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=5)
+                connection.request("GET", "/status/School%20feest%202027")
+                response = connection.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(json.loads(response.read())["state"], "completed")
+                connection.close()
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                thread.join()
+
     def test_pdf_contains_map_between_summary_and_route_links(self):
         output = self.root / "output"
         output.mkdir()
@@ -355,8 +385,9 @@ class DriverPdfTests(unittest.TestCase):
 
     def test_worker_publishes_pdf_with_current_map(self):
         data = snapshot()
+        data["version"] = "School feest 2027"
         raw = json.dumps(data).encode()
-        directory = self.root / "legacy"
+        directory = self.root / data["version"]
         directory.mkdir()
         write_maps(directory / "route-maps", data, raw)
 
@@ -364,8 +395,8 @@ class DriverPdfTests(unittest.TestCase):
             return b'{"state":"completed"}' if endpoint == "route-calculation" else raw
 
         with mock.patch.object(server, "ROOT", self.root), mock.patch.object(server, "api_get", fake_api):
-            server.generate("legacy")
-            self.assertEqual(server.read_status("legacy")["state"], "completed")
+            server.generate(data["version"])
+            self.assertEqual(server.read_status(data["version"])["state"], "completed")
         pdf = (directory / "driver-pdf" / "chauffeur-1.pdf").read_bytes()
         self.assertIn(b"/Subtype /Image", pdf)
 

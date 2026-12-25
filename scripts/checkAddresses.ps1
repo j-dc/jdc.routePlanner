@@ -6,7 +6,10 @@ param(
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_.-]*$')]
     [string]$ServiceName = 'check-addresses',
 
-    [ValidatePattern('^(legacy|[0-9]{8}T[0-9]{13}Z)$')]
+    [ValidateScript({
+        $_ -ceq 'legacy' -or ($_ -cmatch '\A[A-Za-z0-9](?:[A-Za-z0-9 _-]{0,62}[A-Za-z0-9])?\z' -and
+            $_ -notmatch '\A(?:new|legacy|con|prn|aux|nul|com[1-9]|lpt[1-9])\z')
+    })]
     [string]$Version = 'legacy'
 )
 

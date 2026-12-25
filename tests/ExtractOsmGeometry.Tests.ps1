@@ -3,7 +3,7 @@
 
 BeforeAll {
     $script:Entrypoint = if ($env:EXTRACT_ENTRYPOINT) { $env:EXTRACT_ENTRYPOINT } else { '/app/entrypoint.ps1' }
-    $script:Version = '20261117T1234561234567Z'
+    $script:Version = 'School feest 2027'
     $script:OsmXml = @'
 <?xml version="1.0" encoding="UTF-8"?>
 <osm version="0.6" generator="test">
@@ -35,6 +35,17 @@ BeforeAll {
 }
 
 Describe 'extract-osm-geometry entrypoint' {
+    It 'validates named and legacy versions as safe directory names' {
+        Import-Module /app/VersionName.psm1 -Force
+        foreach ($version in @('legacy', 'School feest 2027', '20261117T1234561234567Z', 'A')) {
+            Test-VersionName $version | Should -BeTrue
+        }
+        foreach ($version in @('../x', 'test/name', 'test\name', 'CON', 'new', 'Legacy', 'test.',
+                ' test', 'test ', "a`n", ('a' * 65), 'é')) {
+            Test-VersionName $version | Should -BeFalse
+        }
+    }
+
     It 'extracts local objects, reports missing ids and ignores a stale review' {
         $directory = New-TestDirectory
         try {
@@ -102,7 +113,7 @@ Describe 'extract-osm-geometry entrypoint' {
     It 'rejects an invalid version in the version file' {
         $directory = New-TestDirectory
         try {
-            Set-Content -LiteralPath "$directory/version" -Value '20269999T1234561234567Z'
+            Set-Content -LiteralPath "$directory/version" -Value '../ongeldig'
             Invoke-Extraction $directory @{ CHECK_ADDRESSES_VERSION_FILE = "$directory/version" } | Should -Not -Be 0
         }
         finally { Remove-Item -LiteralPath $directory -Recurse -Force }

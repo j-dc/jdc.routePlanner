@@ -5,7 +5,7 @@ param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$versionPattern = '^[0-9]{8}T[0-9]{13}Z$'
+Import-Module (Join-Path $PSScriptRoot 'VersionName.psm1') -Force
 $objectPattern = '^([NWR])/([1-9][0-9]*)$'
 
 function Get-EnvironmentValue {
@@ -21,13 +21,7 @@ function Get-GeometryVersion {
         $versionFile = Get-EnvironmentValue 'CHECK_ADDRESSES_VERSION_FILE' ''
         $version = if ($versionFile) { (Get-Content -LiteralPath $versionFile -Raw -Encoding utf8).Trim() } else { 'legacy' }
     }
-    if ($version -ne 'legacy') {
-        if ($version -cnotmatch $versionPattern) { throw [System.ArgumentException]::new('Invalid version.') }
-        $parsed = [datetime]::MinValue
-        $isValidDate = [datetime]::TryParseExact($version.Substring(0, 21), "yyyyMMdd'T'HHmmssffffff",
-            [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$parsed)
-        if (-not $isValidDate) { throw [System.ArgumentException]::new('Invalid version.') }
-    }
+    if (-not (Test-VersionName $version)) { throw [System.ArgumentException]::new('Invalid version.') }
     return $version
 }
 

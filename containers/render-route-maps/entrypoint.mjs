@@ -2,12 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { validVersion } from './version-name.mjs';
 
 const outputRoot = '/output';
 const api = 'http://routeplanner-api:8080';
 const site = 'http://routeplanner-ui:8080';
 const version = (await readFile('/jobs/route-map-version', 'utf8')).trim();
-if (!/^(legacy|\d{8}T\d{13}Z)$/.test(version)) throw new Error('Ongeldige planningsversie.');
+if (!validVersion(version)) throw new Error('Ongeldige planningsversie.');
 process.umask(0o077);
 const directory = join(outputRoot, version);
 const staging = join(directory, `.route-maps-staging-${randomUUID()}`);
@@ -16,7 +17,7 @@ const backup = join(directory, `.route-maps-old-${randomUUID()}`);
 const digest = value => createHash('sha256').update(value).digest('hex');
 
 async function snapshot() {
-  const response = await fetch(`${api}/api/versions/${version}/driver-pdf-data`, { signal: AbortSignal.timeout(600000) });
+  const response = await fetch(`${api}/api/versions/${encodeURIComponent(version)}/driver-pdf-data`, { signal: AbortSignal.timeout(600000) });
   if (!response.ok) {
     console.error(`De route-API antwoordde met HTTP ${response.status}.`);
     throw new Error('Actuele routegegevens zijn niet beschikbaar.');

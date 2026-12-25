@@ -15,8 +15,10 @@ routeplanner API. Configure `DRIVER_PDF_API_URL` (default
 `http://routeplanner-api:8080`) and `DRIVER_PDF_OUTPUT_DIR` (default `/output`).
 
 `GET /health`, `GET /status/{version}` and `POST /start` with JSON
-`{"version":"legacy"}` are the service interface. Only `legacy` or a valid
-`yyyyMMddTHHmmssfffffffZ` version is accepted. A start returns 202 or 409 if
+`{"version":"legacy"}` are the service interface. The reserved `legacy` version,
+existing timestamp versions, and safe named versions are accepted. Named versions
+use 1–64 ASCII letters, digits, spaces, hyphens or underscores; they start and end
+with a letter or digit and exclude reserved system names. A start returns 202 or 409 if
 another job is active. Status `state` is `idle`, `running`, `busy`,
 `completed` or `failed`, with an optional `message` and, on completion,
 `outputDirectory` relative to the output root. A restart reports interrupted

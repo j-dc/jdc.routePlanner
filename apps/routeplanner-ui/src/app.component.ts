@@ -87,6 +87,7 @@ export class AppComponent implements OnInit, OnDestroy {
   private statusTimer: ReturnType<typeof setTimeout> | null = null;
   versions: string[] = [];
   selectedVersion = 'new';
+  versionName = '';
   versionsLoading = true;
   versionError = '';
   step: 'input' | 'review' | 'routes' = 'input';
@@ -158,8 +159,10 @@ export class AppComponent implements OnInit, OnDestroy {
 
   versionLabel(version: string): string {
     if (version === 'legacy') return 'Bestaande invoer';
+    if (!/^[0-9]{8}T[0-9]{13}Z$/.test(version)) return version;
     const iso = `${version.slice(0, 4)}-${version.slice(4, 6)}-${version.slice(6, 8)}T${version.slice(9, 11)}:${version.slice(11, 13)}:${version.slice(13, 15)}.${version.slice(15, 18)}Z`;
     const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return version;
     return `${date.toLocaleString('nl-BE', { dateStyle: 'short', timeStyle: 'medium' })}.${version.slice(15, 22)}`;
   }
 
@@ -167,6 +170,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.clearStatusTimer();
     this.routeAvailable = false;
     this.selectedVersion = version;
+    this.versionName = '';
     this.fileSelection++;
     this.csvName = '';
     this.csvHeaders = [];
@@ -209,7 +213,7 @@ export class AppComponent implements OnInit, OnDestroy {
     const version = this.selectedVersion;
     this.checkStarting = true;
     this.errorMessage = '';
-    this.http.post<{ state: string }>(`${this.apiUrl}/api/versions/${version}/address-check`, {}).subscribe({
+    this.http.post<{ state: string }>(`${this.apiUrl}/api/versions/${encodeURIComponent(version)}/address-check`, {}).subscribe({
       next: () => {
         this.checkStarting = false;
         if (version !== this.selectedVersion) return;
@@ -229,7 +233,7 @@ export class AppComponent implements OnInit, OnDestroy {
   private loadCheckStatus(version: string, initial: boolean): void {
     this.clearStatusTimer();
     if (initial) this.loading = true;
-    this.http.get<{ state: string }>(`${this.apiUrl}/api/versions/${version}/address-check`).subscribe({
+    this.http.get<{ state: string }>(`${this.apiUrl}/api/versions/${encodeURIComponent(version)}/address-check`).subscribe({
       next: status => {
         if (version !== this.selectedVersion) return;
         this.loading = false;
@@ -340,6 +344,16 @@ export class AppComponent implements OnInit, OnDestroy {
     return values.every(value => value !== '') && new Set(values).size === values.length;
   }
 
+  get versionNameError(): string {
+    if (this.versionName !== this.versionName.trim() ||
+        !/^[A-Za-z0-9](?:[A-Za-z0-9 _-]{0,62}[A-Za-z0-9])?$/.test(this.versionName) ||
+        /^(?:new|legacy|con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(this.versionName))
+      return 'Gebruik 1 tot 64 letters zonder accenten, cijfers, spaties, koppeltekens of underscores. Begin en eindig met een letter of cijfer; gereserveerde namen zijn niet toegestaan.';
+    if (this.versions.some(version => version.toLowerCase() === this.versionName.toLowerCase()))
+      return 'Deze versienaam bestaat al. Kies een andere naam.';
+    return '';
+  }
+
   setPackageCountColumn(column: string): void {
     this.packageCountColumn = column;
     this.invalidPackageCountRecords = this.csvRows
@@ -354,7 +368,7 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   uploadCsv(): void {
-    if (!this.mappingValid || !this.csvRows.length || this.uploading ||
+    if (this.versionNameError || !this.mappingValid || !this.csvRows.length || this.uploading ||
         (this.invalidPackageCountRecords.length > 0 && !this.defaultInvalidPackageCounts)) return;
     const missingIndex = this.csvRows.findIndex(row => this.addressColumns.some(column => !row[Number(this.columns[column.key])].trim()));
     if (missingIndex >= 0) {
@@ -374,7 +388,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.uploading = true;
     this.inputError = '';
     this.inputMessage = '';
-    this.http.post<{ id: string }>(`${this.apiUrl}/api/versions`, csv, { headers: { 'Content-Type': 'text/csv; charset=utf-8' } }).subscribe({
+    this.http.post<{ id: string }>(`${this.apiUrl}/api/versions?name=${encodeURIComponent(this.versionName)}`, csv, { headers: { 'Content-Type': 'text/csv; charset=utf-8' } }).subscribe({
       next: response => {
         this.uploading = false;
         this.document = null;
@@ -412,7 +426,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.loading = true;
     this.errorMessage = '';
     this.checkMissing = false;
-    this.http.get<ReviewDocument>(`${this.apiUrl}/api/versions/${this.selectedVersion}/review`).subscribe({
+    this.http.get<ReviewDocument>(`${this.apiUrl}/api/versions/${encodeURIComponent(this.selectedVersion)}/review`).subscribe({
       next: document => {
         this.document = document;
         this.loading = false;
@@ -473,7 +487,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.errorMessage = '';
     this.savedMessage = '';
     const currentRecordNumber = this.activeRecord.csvRecordNumber;
-    this.http.put<ReviewDocument>(`${this.apiUrl}/api/versions/${this.selectedVersion}/review/${currentRecordNumber}`, {
+    this.http.put<ReviewDocument>(`${this.apiUrl}/api/versions/${encodeURIComponent(this.selectedVersion)}/review/${currentRecordNumber}`, {
       decision,
       candidateId: decision === 'accepted' ? this.selectedCandidateId : null,
       notes: this.notes,
@@ -514,7 +528,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.errorMessage = '';
     this.savedMessage = '';
     const csvRecordNumber = this.activeRecord.csvRecordNumber;
-    this.http.post<PhotonSearchResponse>(`${this.apiUrl}/api/versions/${this.selectedVersion}/review/${csvRecordNumber}/search`, { query }).subscribe({
+    this.http.post<PhotonSearchResponse>(`${this.apiUrl}/api/versions/${encodeURIComponent(this.selectedVersion)}/review/${csvRecordNumber}/search`, { query }).subscribe({
       next: response => {
         this.document = response.review;
         this.searching = false;

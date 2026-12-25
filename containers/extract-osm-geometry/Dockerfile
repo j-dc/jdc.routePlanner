@@ -29,5 +29,6 @@ ENV HOME=/tmp \
 
 WORKDIR /app
 COPY containers/extract-osm-geometry/entrypoint.ps1 /app/entrypoint.ps1
+COPY containers/powershell/VersionName.psm1 /app/VersionName.psm1
 USER 1654:1654
 ENTRYPOINT ["pwsh", "-NoLogo", "-NoProfile", "-File", "/app/entrypoint.ps1"]

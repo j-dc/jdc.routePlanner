@@ -116,15 +116,16 @@ const services = createServer(async (request, response) => {
 before(async () => { await new Promise(resolve => services.listen(8181, '127.0.0.1', resolve)); });
 after(async () => { await new Promise(resolve => services.close(resolve)); });
 
-async function upload(body, type = 'text/csv') {
-  return fetch(`${baseUrl}/api/versions`, { method: 'POST', headers: { 'content-type': type }, body });
+let uploadNumber = 0;
+async function upload(body, type = 'text/csv', name = `test-${String(++uploadNumber).padStart(4, '0')}`) {
+  return fetch(`${baseUrl}/api/versions?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'content-type': type }, body });
 }
 
-test('CSV upload creates distinct timestamped versions and rejects invalid input', async () => {
+test('CSV upload creates distinct named versions and rejects invalid input', async () => {
   const first = await upload(csv);
   assert.equal(first.status, 201);
   firstVersion = (await first.json()).id;
-  assert.match(firstVersion, /^\d{8}T\d{13}Z$/);
+  assert.match(firstVersion, /^test-[0-9]+$/);
   assert.equal(first.headers.get('location'), `/api/versions/${firstVersion}`);
   assert.deepEqual(await (await fetch(`${baseUrl}/api/versions/${firstVersion}`)).json(), { id: firstVersion });
   assert.equal(await readFile(`/input/ritten-${firstVersion}.csv`, 'utf8'), csv);
@@ -132,10 +133,10 @@ test('CSV upload creates distinct timestamped versions and rejects invalid input
   secondVersion = (await second.json()).id;
   assert.notEqual(firstVersion, secondVersion);
   await writeFile('/input/ritten.csv', csv);
-  await writeFile('/input/ritten-invalid.csv', csv);
+  await writeFile('/input/ritten-ongeldig!.csv', csv);
   const versions = await (await fetch(`${baseUrl}/api/versions`)).json();
   assert.ok(versions.includes('legacy'));
-  assert.ok(!versions.includes('invalid'));
+  assert.ok(!versions.includes('ongeldig!'));
   assert.deepEqual((await (await fetch(`${baseUrl}/api/versions`)).json()).slice(0, 2), [secondVersion, firstVersion]);
   assert.equal((await upload('wrong;header\nfoo;bar')).status, 400);
   assert.equal((await upload(`${header}\n1;Test;Street`)).status, 400);
@@ -149,6 +150,39 @@ test('CSV upload creates distinct timestamped versions and rejects invalid input
   assert.equal((await upload(`${header}\n1;Test;Street;1;8500;Teststad;\u00852\u0085;;;;`)).status, 201);
   assert.equal((await upload(csv, 'application/json')).status, 415);
   assert.equal(await readFile(`/input/ritten-${firstVersion}.csv`, 'utf8'), csv);
+});
+
+test('named versions reject unsafe or conflicting names and preserve existing versions', async () => {
+  const name = 'School feest 2027';
+  const created = await upload(csv, 'text/csv', name);
+  assert.equal(created.status, 201);
+  assert.equal((await created.json()).id, name);
+  assert.equal(created.headers.get('location'), `/api/versions/${encodeURIComponent(name)}`);
+  assert.equal(await readFile(`/input/ritten-${name}.csv`, 'utf8'), csv);
+  assert.ok((await (await fetch(`${baseUrl}/api/versions`)).json()).includes(name));
+  assert.equal((await fetch(`${baseUrl}/api/versions/${encodeURIComponent(name)}`)).status, 200);
+  assert.equal((await fetch(`${baseUrl}/api/versions/${encodeURIComponent(name.toUpperCase())}`)).status, 404);
+  const timestampVersion = '20261117T1234561234567Z';
+  await writeFile(`/input/ritten-${timestampVersion}.csv`, csv);
+  assert.equal((await fetch(`${baseUrl}/api/versions/${timestampVersion}`)).status, 200);
+  assert.ok((await (await fetch(`${baseUrl}/api/versions`)).json()).includes(timestampVersion));
+  const settings = await fetch(`${baseUrl}/api/versions/${encodeURIComponent(name)}/settings/nmbDrivers`, {
+    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ value: '1' })
+  });
+  assert.equal(settings.status, 200);
+  assert.equal(JSON.parse(await readVersionFile(name, 'settings.json')).Settings.nmbDrivers, '1');
+  assert.equal((await upload(csv, 'text/csv', name.toUpperCase())).status, 409);
+  for (const invalid of ['', '../test', 'test/name', 'test\\name', 'test.', ' test', 'test ', 'a\n',
+    'new', 'Legacy', 'CON', 'lPt9', 'é', 'a'.repeat(65)]) {
+    assert.equal((await upload(csv, 'text/csv', invalid)).status, 400, invalid);
+  }
+  await mkdir('/source/Bewaarde uitvoer');
+  assert.equal((await upload(csv, 'text/csv', 'bewaarde uitvoer')).status, 409);
+  await writeFile('/review/address-review-Oude review.json', '{}');
+  assert.equal((await upload(csv, 'text/csv', 'oude review')).status, 409);
+  const concurrent = await Promise.all([upload(csv, 'text/csv', 'Gelijktijdig'), upload(csv, 'text/csv', 'gelijktijdig')]);
+  assert.deepEqual(concurrent.map(response => response.status).sort(), [201, 409]);
+  assert.equal(await readFile(`/input/ritten-${name}.csv`, 'utf8'), csv);
 });
 
 test('settings and start location can be saved before any output exists', async () => {

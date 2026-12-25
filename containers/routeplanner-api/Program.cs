@@ -64,7 +64,7 @@ bool HasAllowedJsonOrigin(HttpRequest request) =>
 var reviewStores = new ConcurrentDictionary<string, ReviewStore>(StringComparer.Ordinal);
 ReviewStore? GetReviewStore(string version)
 {
-    if (!InputCsvStore.IsVersion(version) || !File.Exists(InputCsvStore.InputPath(inputCsvPath, version))) return null;
+    if (!InputCsvStore.VersionExists(inputCsvPath, version)) return null;
     return reviewStores.GetOrAdd(version, key => new ReviewStore(
         GetVersionFilePath(key, "address-check.json"),
         InputCsvStore.InputPath(inputCsvPath, key),
@@ -76,7 +76,7 @@ ReviewStore? GetReviewStore(string version)
 var settingsStores = new ConcurrentDictionary<string, SettingsStore>(StringComparer.Ordinal);
 SettingsStore? GetSettingsStore(string version)
 {
-    if (!InputCsvStore.IsVersion(version) || !File.Exists(InputCsvStore.InputPath(inputCsvPath, version))) return null;
+    if (!InputCsvStore.VersionExists(inputCsvPath, version)) return null;
     return settingsStores.GetOrAdd(version, key => new SettingsStore(GetVersionFilePath(key, "settings.json")));
 }
 
@@ -137,7 +137,7 @@ async Task<RouteCalculationInput> GetRouteInputAsync(string version, Cancellatio
     var packageCounts = input.Locations.Skip(1).Select(location => counts[location.CsvRecordNumber!.Value]).ToArray();
     var labels = input.Locations.Skip(1).Select(location => routeLabels[location.CsvRecordNumber!.Value]).ToArray();
     var client = app.Services.GetRequiredService<HttpClient>();
-    using var response = await client.GetAsync(new Uri(new Uri(matrixWorkerUrl), $"status/{version}"), cancellationToken);
+    using var response = await client.GetAsync(new Uri(new Uri(matrixWorkerUrl), $"status/{Uri.EscapeDataString(version)}"), cancellationToken);
     response.EnsureSuccessStatusCode();
     var matrixStatus = await response.Content.ReadFromJsonAsync<MatrixStatus>(cancellationToken);
     if (matrixStatus?.State != "completed")
@@ -153,7 +153,7 @@ async Task<RouteCalculationInput> GetRouteInputAsync(string version, Cancellatio
 
 async Task<MatrixStatus> GetRouteStatusAsync(string version, HttpClient client, CancellationToken cancellationToken)
 {
-    using var response = await client.GetAsync(new Uri(new Uri(routeWorkerUrl), $"status/{version}"), cancellationToken);
+    using var response = await client.GetAsync(new Uri(new Uri(routeWorkerUrl), $"status/{Uri.EscapeDataString(version)}"), cancellationToken);
     response.EnsureSuccessStatusCode();
     var status = await response.Content.ReadFromJsonAsync<MatrixStatus>(cancellationToken)
         ?? throw new JsonException("De routestatus is leeg.");
@@ -305,17 +305,17 @@ app.MapDelete("/api/versions/{version}/settings/{key}", async (string version, s
 
 app.MapGet("/api/versions", () => Results.Ok(InputCsvStore.ListVersions(inputCsvPath)));
 app.MapGet("/api/versions/{version}", (string version) =>
-    InputCsvStore.IsVersion(version) && File.Exists(InputCsvStore.InputPath(inputCsvPath, version))
+    InputCsvStore.VersionExists(inputCsvPath, version)
         ? Results.Ok(new { id = version })
         : Results.NotFound());
 
 app.MapGet("/api/versions/{version}/matrix-calculation", async (string version, HttpClient client, CancellationToken cancellationToken) =>
 {
-    if (!InputCsvStore.IsVersion(version) || !File.Exists(InputCsvStore.InputPath(inputCsvPath, version)))
+    if (!InputCsvStore.VersionExists(inputCsvPath, version))
         return Results.NotFound();
     try
     {
-        using var response = await client.GetAsync(new Uri(new Uri(matrixWorkerUrl), $"status/{version}"), cancellationToken);
+        using var response = await client.GetAsync(new Uri(new Uri(matrixWorkerUrl), $"status/{Uri.EscapeDataString(version)}"), cancellationToken);
         if (!response.IsSuccessStatusCode) return Results.Problem("De matrixstatus is niet beschikbaar.", statusCode: 503);
         var status = await response.Content.ReadFromJsonAsync<MatrixStatus>(cancellationToken);
         if (status?.State == "completed")
@@ -364,7 +364,7 @@ app.MapPost("/api/versions/{version}/matrix-calculation", async (string version,
             return Results.Conflict(new { detail = "Er loopt al een matrixberekening." });
         if (!response.IsSuccessStatusCode)
             return Results.Problem("De matrixberekening of Valhalla is niet beschikbaar.", statusCode: 503);
-        return Results.Accepted($"/api/versions/{version}/matrix-calculation", new MatrixStatus("running"));
+        return Results.Accepted($"/api/versions/{Uri.EscapeDataString(version)}/matrix-calculation", new MatrixStatus("running"));
     }
     catch (FileNotFoundException)
     {
@@ -397,7 +397,7 @@ app.MapPost("/api/versions/{version}/matrix-calculation", async (string version,
 
 app.MapGet("/api/versions/{version}/route-calculation", async (string version, HttpClient client, CancellationToken cancellationToken) =>
 {
-    if (!InputCsvStore.IsVersion(version) || !File.Exists(InputCsvStore.InputPath(inputCsvPath, version)))
+    if (!InputCsvStore.VersionExists(inputCsvPath, version))
         return Results.NotFound();
     try { return Results.Ok(await GetRouteStatusAsync(version, client, cancellationToken)); }
     catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException or IOException or UnauthorizedAccessException)
@@ -425,7 +425,7 @@ app.MapPost("/api/versions/{version}/route-calculation", async (string version, 
             return Results.Conflict(new { detail = "Er loopt al een routeberekening." });
         if (!response.IsSuccessStatusCode)
             return Results.Problem("De routeworker is niet beschikbaar.", statusCode: 503);
-        return Results.Accepted($"/api/versions/{version}/route-calculation", new MatrixStatus("running"));
+        return Results.Accepted($"/api/versions/{Uri.EscapeDataString(version)}/route-calculation", new MatrixStatus("running"));
     }
     catch (FileNotFoundException) { return Results.Problem("De matrix of review ontbreekt.", statusCode: 409); }
     catch (InvalidDataException exception) { return Results.Problem(exception.Message, statusCode: 409); }
@@ -497,7 +497,7 @@ app.MapGet("/api/versions/{version}/driver-pdfs", async (string version, HttpCli
     if (GetReviewStore(version) is null) return Results.NotFound();
     try
     {
-        using var response = await client.GetAsync(new Uri(new Uri(pdfWorkerUrl), $"status/{version}"), cancellationToken);
+        using var response = await client.GetAsync(new Uri(new Uri(pdfWorkerUrl), $"status/{Uri.EscapeDataString(version)}"), cancellationToken);
         if (!response.IsSuccessStatusCode) return Results.Problem("De PDF-status is niet beschikbaar.", statusCode: 503);
         return Results.Content(await response.Content.ReadAsStringAsync(cancellationToken), "application/json");
     }
@@ -527,7 +527,7 @@ app.MapPost("/api/versions/{version}/driver-pdfs", async (string version, HttpRe
             app.Logger.LogWarning("De PDF-worker weigerde de aanvraag met HTTP-status {StatusCode}.", (int)response.StatusCode);
             return Results.Problem("De PDF-generatie is niet beschikbaar. Controleer de API- en PDF-workerlogs.", statusCode: 503);
         }
-        return Results.Accepted($"/api/versions/{version}/driver-pdfs", new MatrixStatus("running"));
+        return Results.Accepted($"/api/versions/{Uri.EscapeDataString(version)}/driver-pdfs", new MatrixStatus("running"));
     }
     catch (Exception exception) when (exception is HttpRequestException or IOException or UnauthorizedAccessException or TaskCanceledException or JsonException)
     {
@@ -543,7 +543,7 @@ app.MapGet("/api/versions/{version}/route-maps", async (string version, HttpClie
     if (GetReviewStore(version) is null) return Results.NotFound();
     try
     {
-        using var response = await client.GetAsync(new Uri(new Uri(brokerUrl), $"route-maps/status/{version}"), cancellationToken);
+        using var response = await client.GetAsync(new Uri(new Uri(brokerUrl), $"route-maps/status/{Uri.EscapeDataString(version)}"), cancellationToken);
         if (!response.IsSuccessStatusCode) return Results.Problem("De status van de routekaarten is niet beschikbaar.", statusCode: 503);
         return Results.Content(await response.Content.ReadAsStringAsync(cancellationToken), "application/json");
     }
@@ -563,12 +563,12 @@ app.MapPost("/api/versions/{version}/route-maps", async (string version, HttpReq
     {
         if ((await GetRouteStatusAsync(version, client, cancellationToken)).State != "completed")
             return Results.Problem("Er is geen actuele voltooide routeberekening.", statusCode: 409);
-        using var response = await client.PostAsync(new Uri(new Uri(brokerUrl), $"route-maps/start/{version}"), null, cancellationToken);
+        using var response = await client.PostAsync(new Uri(new Uri(brokerUrl), $"route-maps/start/{Uri.EscapeDataString(version)}"), null, cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
             return Results.Conflict(new { detail = "Er worden al routekaarten gerenderd." });
         if (!response.IsSuccessStatusCode)
             return Results.Problem("De routekaarten konden niet worden gestart. Controleer de broker en container.", statusCode: 503);
-        return Results.Accepted($"/api/versions/{version}/route-maps", new MatrixStatus("running"));
+        return Results.Accepted($"/api/versions/{Uri.EscapeDataString(version)}/route-maps", new MatrixStatus("running"));
     }
     catch (Exception exception) when (exception is HttpRequestException or IOException or UnauthorizedAccessException or TaskCanceledException or JsonException)
     {
@@ -607,7 +607,7 @@ app.MapGet("/api/versions/{version}/route-geometry", async (string version, Http
         if ((await GetRouteStatusAsync(version, client, cancellationToken)).State != "completed")
             return Results.Problem("Er is geen actuele voltooide routeberekening.", statusCode: 409);
         using var geometryClient = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        using var response = await geometryClient.GetAsync(new Uri(new Uri(routeWorkerUrl), $"geometry/{version}"), cancellationToken);
+        using var response = await geometryClient.GetAsync(new Uri(new Uri(routeWorkerUrl), $"geometry/{Uri.EscapeDataString(version)}"), cancellationToken);
         if (!response.IsSuccessStatusCode)
             return Results.Problem("De routegeometrie is niet beschikbaar. Controleer Valhalla en probeer opnieuw.", statusCode: 503);
         var geometry = await response.Content.ReadAsByteArrayAsync(cancellationToken);
@@ -632,7 +632,7 @@ app.MapGet("/api/versions/{version}/address-check", async (string version, HttpC
     if (GetReviewStore(version) is null) return Results.NotFound();
     try
     {
-        using var response = await client.GetAsync(new Uri(new Uri(brokerUrl), $"status/{version}"), cancellationToken);
+        using var response = await client.GetAsync(new Uri(new Uri(brokerUrl), $"status/{Uri.EscapeDataString(version)}"), cancellationToken);
         if (!response.IsSuccessStatusCode) return Results.Problem("De adrescontrole is momenteel niet beschikbaar.", statusCode: 503);
         var status = await response.Content.ReadFromJsonAsync<AddressCheckStatus>(cancellationToken);
         return status is null ? Results.Problem("De status van de adrescontrole is ongeldig.", statusCode: 502) : Results.Ok(status);
@@ -654,11 +654,11 @@ app.MapPost("/api/versions/{version}/address-check", async (string version, Http
     {
         using var photonResponse = await client.GetAsync(photonStatusUrl, cancellationToken);
         if (!photonResponse.IsSuccessStatusCode) return Results.Problem("De lokale geocoder is nog niet beschikbaar.", statusCode: 503);
-        using var response = await client.PostAsync(new Uri(new Uri(brokerUrl), $"start/{version}"), null, cancellationToken);
+        using var response = await client.PostAsync(new Uri(new Uri(brokerUrl), $"start/{Uri.EscapeDataString(version)}"), null, cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
             return Results.Conflict(new { detail = "Er loopt al een adrescontrole." });
         if (!response.IsSuccessStatusCode) return Results.Problem("De adrescontrole kon niet worden gestart.", statusCode: 503);
-        return Results.Accepted($"/api/versions/{version}/address-check", new AddressCheckStatus("running"));
+        return Results.Accepted($"/api/versions/{Uri.EscapeDataString(version)}/address-check", new AddressCheckStatus("running"));
     }
     catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
     {
@@ -675,8 +675,14 @@ app.MapPost("/api/versions", async (HttpRequest request, CancellationToken cance
 
     try
     {
-        var version = await InputCsvStore.SaveAsync(request.Body, inputCsvPath, cancellationToken);
-        return Results.Created($"/api/versions/{version}", new { id = version });
+        if (request.Query["name"].Count != 1)
+            return Results.Problem("Geef één versienaam op.", statusCode: StatusCodes.Status400BadRequest);
+        var version = await InputCsvStore.SaveAsync(request.Body, inputCsvPath, outputDirectory, reviewPath, request.Query["name"].ToString(), cancellationToken);
+        return Results.Created($"/api/versions/{Uri.EscapeDataString(version)}", new { id = version });
+    }
+    catch (VersionAlreadyExistsException)
+    {
+        return Results.Problem("Deze versienaam of bijbehorende uitvoer bestaat al. Kies een andere naam.", statusCode: StatusCodes.Status409Conflict);
     }
     catch (InvalidDataException exception)
     {
@@ -742,7 +748,7 @@ app.MapGet("/api/versions/{version}/osm-geometry/status", async (string version,
     if (GetReviewStore(version) is null) return Results.NotFound();
     try
     {
-        using var response = await client.GetAsync(new Uri(new Uri(brokerUrl), $"geometry/status/{version}"), cancellationToken);
+        using var response = await client.GetAsync(new Uri(new Uri(brokerUrl), $"geometry/status/{Uri.EscapeDataString(version)}"), cancellationToken);
         if (!response.IsSuccessStatusCode) return Results.Problem("De status van de geometrie is niet beschikbaar.", statusCode: 503);
         var status = await response.Content.ReadFromJsonAsync<AddressCheckStatus>(cancellationToken);
         return status is null ? Results.Problem("De status van de geometrie is ongeldig.", statusCode: 502) : Results.Ok(status);
@@ -762,11 +768,11 @@ app.MapPost("/api/versions/{version}/osm-geometry", async (string version, HttpR
     try
     {
         await store.GetAsync(cancellationToken);
-        using var response = await client.PostAsync(new Uri(new Uri(brokerUrl), $"geometry/start/{version}"), null, cancellationToken);
+        using var response = await client.PostAsync(new Uri(new Uri(brokerUrl), $"geometry/start/{Uri.EscapeDataString(version)}"), null, cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
             return Results.Conflict(new { detail = "Er loopt al een adrescontrole of geometrie-extractie." });
         if (!response.IsSuccessStatusCode) return Results.Problem("De lokale geometrie kon niet worden gestart.", statusCode: 503);
-        return Results.Accepted($"/api/versions/{version}/osm-geometry/status", new AddressCheckStatus("running"));
+        return Results.Accepted($"/api/versions/{Uri.EscapeDataString(version)}/osm-geometry/status", new AddressCheckStatus("running"));
     }
     catch (FileNotFoundException)
     {
