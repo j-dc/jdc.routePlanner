@@ -176,10 +176,10 @@
       </div>
 
       <div class="filter-bar" role="group" aria-label="Filter adressen">
-        <button type="button" [class.active]="filter === 'open'" (click)="setFilter('open')">Open</button>
-        <button type="button" [class.active]="filter === 'all'" (click)="setFilter('all')">Alles</button>
-        <button type="button" [class.active]="filter === 'accepted'" (click)="setFilter('accepted')">Gereed</button>
-        <button type="button" [class.active]="filter === 'unresolved'" (click)="setFilter('unresolved')">Onopgelost</button>
+        <button type="button" [class.active]="filter === 'open'" (click)="setFilter('open')" [disabled]="saving">Open</button>
+        <button type="button" [class.active]="filter === 'all'" (click)="setFilter('all')" [disabled]="saving">Alles</button>
+        <button type="button" [class.active]="filter === 'accepted'" (click)="setFilter('accepted')" [disabled]="saving">Gereed</button>
+        <button type="button" [class.active]="filter === 'unresolved'" (click)="setFilter('unresolved')" [disabled]="saving">Onopgelost</button>
       </div>
 
       <div class="record-list" *ngIf="visibleRecords.length; else noRecords">
@@ -188,6 +188,7 @@
           type="button"
           *ngFor="let record of visibleRecords"
           [class.selected]="record.csvRecordNumber === activeRecordNumber"
+          [disabled]="saving"
           (click)="selectRecord(record)">
           <span class="record-line">
             <span class="record-id">CSV-rij {{ record.csvRecordNumber }}</span>
@@ -216,7 +217,7 @@
       <div class="candidate-heading">
         <div>
           <h3>Kies de juiste locatie</h3>
-          <p>Selecteer een kandidaat om de levering te bevestigen.</p>
+          <p>Kies een kandidaat om de levering direct te bevestigen.</p>
         </div>
         <span>{{ record.candidates.length }} gevonden</span>
       </div>
@@ -229,9 +230,9 @@
             name="photon-search"
             type="search"
             [(ngModel)]="manualSearchQuery"
-            [disabled]="searching"
+            [disabled]="searching || saving"
             autocomplete="off">
-          <button type="submit" [disabled]="searching || manualSearchQuery.trim().length < 3">
+          <button type="submit" [disabled]="searching || saving || manualSearchQuery.trim().length < 3">
             {{ searching ? 'Zoeken…' : 'Zoek' }}
           </button>
         </div>
@@ -240,9 +241,7 @@
 
       <fieldset class="candidate-list" *ngIf="record.candidates.length; else noCandidates">
         <legend class="visually-hidden">Geocodingkandidaten</legend>
-        <div class="candidate" *ngFor="let candidate of record.candidates" [class.chosen]="selectedCandidateId === candidate.candidateId">
-          <label class="candidate-option">
-            <input type="radio" name="candidate" [value]="candidate.candidateId" [(ngModel)]="selectedCandidateId" [disabled]="!candidate.geometryIsValid">
+        <div class="candidate" *ngFor="let candidate of record.candidates" [class.chosen]="record.selectedCandidateId === candidate.candidateId">
             <span class="candidate-content">
               <span class="candidate-topline">
                 <strong>{{ candidate.street || candidate.name || 'Naamloze locatie' }}{{ candidate.houseNumber ? ' ' + candidate.houseNumber : '' }}</strong>
@@ -257,7 +256,11 @@
               </span>
               <span class="candidate-invalid" *ngIf="!candidate.geometryIsValid">Coördinaten ongeldig</span>
             </span>
-          </label>
+          <button class="accept-button candidate-choose" type="button" (click)="saveDecision('accepted', candidate.candidateId)"
+            [disabled]="saving || searching || !candidate.geometryIsValid"
+            [attr.aria-label]="'Kies deze locatie: ' + (candidate.street || candidate.name || 'Naamloze locatie') + (candidate.houseNumber ? ' ' + candidate.houseNumber : '')">
+            Kies deze locatie
+          </button>
           <a
             class="candidate-map-link"
             *ngIf="openStreetMapUrl(candidate) as mapUrl"
@@ -275,11 +278,8 @@
       <textarea id="review-notes" rows="3" [(ngModel)]="notes" placeholder="Leg een correctie of reden vast"></textarea>
 
       <div class="actions">
-        <button class="unresolved-button" type="button" (click)="saveDecision('unresolved')" [disabled]="saving">
+        <button class="unresolved-button" type="button" (click)="saveDecision('unresolved')" [disabled]="saving || searching">
           Markeer onopgelost
-        </button>
-        <button class="accept-button" type="button" (click)="saveDecision('accepted')" [disabled]="saving || !selectedCandidateId">
-          {{ saving ? 'Opslaan…' : 'Bevestig locatie' }}
         </button>
       </div>
     </section>

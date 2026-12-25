@@ -257,6 +257,93 @@ test('missing address checks start automatically without repeating failed or com
   }
 });
 
+test('candidate buttons save the selected location directly and handle errors', async () => {
+  await new Promise(resolve => server.listen(18090, '127.0.0.1', resolve));
+  const browser = await chromium.launch({ executablePath: '/usr/bin/chromium-browser', args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    const candidate = (candidateId, street, geometryIsValid) => ({
+      candidateId, street, name: '', houseNumber: '1', postcode: '1000', municipality: 'Teststad',
+      countryCode: 'BE', matchedFields: [], matchedFieldCount: 0, discoveryMethod: '',
+      houseNumberMatchMode: '', isStrongAddressMatch: false, geometryIsValid,
+      latitude: geometryIsValid ? 50.9 : null, longitude: geometryIsValid ? 3.3 : null
+    });
+    const records = [2, 3].map(number => ({
+      csvRecordNumber: number, address: { street: 'Teststraat', houseNumber: String(number), postcode: '1000', municipality: 'Teststad' },
+      decision: 'pending', selectedCandidateId: null, latitude: null, longitude: null,
+      candidates: [candidate('N/1', 'Eerste', true), candidate('N/2', 'Tweede', true), candidate('N/3', 'Ongeldig', false)],
+      geocodingStatus: 'ambiguous', geocodingReason: '', notes: '', reviewedAtUtc: null
+    }));
+    const review = () => ({
+      totalRecords: 2, pendingCount: records.filter(record => record.decision === 'pending').length,
+      acceptedCount: records.filter(record => record.decision === 'accepted').length,
+      unresolvedCount: records.filter(record => record.decision === 'unresolved').length,
+      readyForNextStep: false, records
+    });
+    const requests = [];
+    let releaseSave;
+    const saveGate = new Promise(resolve => { releaseSave = resolve; });
+    await page.route('https://routing-api.localtest.me/**', async route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      const reply = (status, body) => route.fulfill({ status, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(body) });
+      if (path === '/api/versions') return reply(200, ['legacy']);
+      if (path.endsWith('/address-check')) return reply(200, { state: 'completed' });
+      if (request.method() === 'GET' && path.endsWith('/review')) return reply(200, review());
+      if (request.method() === 'PUT' && /\/review\/\d+$/.test(path)) {
+        const body = request.postDataJSON();
+        requests.push({ path, body });
+        if (requests.length === 1) return reply(500, { detail: 'Opslaan mislukt.' });
+        if (requests.length === 2) await saveGate;
+        const record = records.find(item => item.csvRecordNumber === Number(path.split('/').pop()));
+        Object.assign(record, { decision: body.decision, selectedCandidateId: body.candidateId, notes: body.notes });
+        return reply(200, review());
+      }
+      return reply(404, {});
+    });
+    await page.goto('http://127.0.0.1:18090/');
+    await page.locator('#version-select').selectOption('legacy');
+    const first = page.getByRole('button', { name: 'Kies deze locatie: Eerste 1' });
+    const second = page.getByRole('button', { name: 'Kies deze locatie: Tweede 1' });
+    await first.waitFor();
+    assert.equal(await page.locator('input[type="radio"]').count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Bevestig locatie' }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Kies deze locatie: Ongeldig 1' }).isDisabled(), true);
+    await page.locator('#review-notes').fill('Controle');
+    await first.click();
+    await page.getByText('Opslaan mislukt.').waitFor();
+    assert.equal(await second.isEnabled(), true);
+    const pendingRequest = page.waitForRequest(request => request.method() === 'PUT' && request.postDataJSON()?.candidateId === 'N/2');
+    await second.click();
+    await pendingRequest;
+    assert.equal(await first.isDisabled(), true);
+    assert.equal(await second.isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: 'Alles', exact: true }).isDisabled(), true);
+    releaseSave();
+    await page.getByText('Locatie bevestigd en opgeslagen.').waitFor();
+    assert.deepEqual(requests.slice(0, 2), [
+      { path: '/api/versions/legacy/review/2', body: { decision: 'accepted', candidateId: 'N/1', notes: 'Controle' } },
+      { path: '/api/versions/legacy/review/2', body: { decision: 'accepted', candidateId: 'N/2', notes: 'Controle' } }
+    ]);
+    assert.match(await page.locator('.detail-heading .eyebrow').textContent(), /CSV-rij 3/);
+    await page.getByRole('button', { name: 'Markeer onopgelost' }).click();
+    await page.getByText('Geef een korte reden op voordat je het adres onopgelost markeert.').waitFor();
+    await page.locator('#review-notes').fill('Niet gevonden');
+    await page.getByRole('button', { name: 'Markeer onopgelost' }).click();
+    await page.getByText('Onopgelost gemarkeerd en opgeslagen.').waitFor();
+    assert.deepEqual(requests[2], {
+      path: '/api/versions/legacy/review/3',
+      body: { decision: 'unresolved', candidateId: null, notes: 'Niet gevonden' }
+    });
+    await page.getByRole('button', { name: 'Alles', exact: true }).click();
+    await page.locator('.record-row').filter({ hasText: 'CSV-rij 2' }).click();
+    assert.match(await page.locator('.candidate.chosen').textContent(), /Tweede/);
+  } finally {
+    await browser.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 test('route controls filter lines and locations, retain clustering, and restore all routes', async () => {
   await new Promise(resolve => server.listen(18090, '127.0.0.1', resolve));
   const browser = await chromium.launch({ executablePath: '/usr/bin/chromium-browser', args: ['--no-sandbox'] });

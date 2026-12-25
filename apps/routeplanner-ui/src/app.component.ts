@@ -135,7 +135,6 @@ export class AppComponent implements OnInit, OnDestroy {
     return (this.document?.totalRecords ?? 0) - this.mapLocations.length;
   }
   activeRecordNumber: number | null = null;
-  selectedCandidateId = '';
   manualSearchQuery = '';
   notes = '';
   filter: ReviewFilter = 'open';
@@ -537,8 +536,6 @@ export class AppComponent implements OnInit, OnDestroy {
 
   selectRecord(record: ReviewRecord): void {
     this.activeRecordNumber = record.csvRecordNumber;
-    this.selectedCandidateId = record.selectedCandidateId ??
-      record.candidates.find(candidate => candidate.isStrongAddressMatch && candidate.geometryIsValid)?.candidateId ?? '';
     this.manualSearchQuery = [
       [record.address.street, record.address.houseNumber].filter(Boolean).join(' '),
       [record.address.postcode, record.address.municipality].filter(Boolean).join(' '),
@@ -557,12 +554,13 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
 
-  saveDecision(decision: 'accepted' | 'unresolved'): void {
-    if (!this.activeRecord || this.saving) {
+  saveDecision(decision: 'accepted' | 'unresolved', candidateId?: string): void {
+    if (!this.activeRecord || this.saving || this.searching) {
       return;
     }
-    if (decision === 'accepted' && !this.selectedCandidateId) {
-      this.errorMessage = 'Selecteer eerst een kandidaat.';
+    if (decision === 'accepted' && !this.activeRecord.candidates.some(candidate =>
+      candidate.candidateId === candidateId && candidate.geometryIsValid)) {
+      this.errorMessage = 'Kies een kandidaat met geldige coördinaten.';
       return;
     }
     if (decision === 'unresolved' && !this.notes.trim()) {
@@ -576,7 +574,7 @@ export class AppComponent implements OnInit, OnDestroy {
     const currentRecordNumber = this.activeRecord.csvRecordNumber;
     this.http.put<ReviewDocument>(`${this.apiUrl}/api/versions/${encodeURIComponent(this.selectedVersion)}/review/${currentRecordNumber}`, {
       decision,
-      candidateId: decision === 'accepted' ? this.selectedCandidateId : null,
+      candidateId: decision === 'accepted' ? candidateId : null,
       notes: this.notes,
     }).subscribe({
       next: document => {
@@ -601,7 +599,7 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   searchPhoton(): void {
-    if (!this.activeRecord || this.searching) {
+    if (!this.activeRecord || this.searching || this.saving) {
       return;
     }
 
