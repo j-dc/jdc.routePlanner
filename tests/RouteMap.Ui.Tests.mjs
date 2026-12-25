@@ -344,6 +344,85 @@ test('candidate buttons save the selected location directly and handle errors', 
   }
 });
 
+test('manual search highlights and prioritizes results including existing candidates', async () => {
+  await new Promise(resolve => server.listen(18090, '127.0.0.1', resolve));
+  const browser = await chromium.launch({ executablePath: '/usr/bin/chromium-browser', args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    const candidate = (candidateId, street, discoveryMethod = '') => ({
+      candidateId, street, name: '', houseNumber: '1', postcode: '1000', municipality: 'Teststad',
+      countryCode: 'BE', matchedFields: [], matchedFieldCount: 0, discoveryMethod,
+      houseNumberMatchMode: '', isStrongAddressMatch: false, geometryIsValid: true, latitude: 50.9, longitude: 3.3
+    });
+    const records = [2, 3].map(number => ({
+      csvRecordNumber: number, address: { street: 'Teststraat', houseNumber: String(number), postcode: '1000', municipality: 'Teststad' },
+      decision: 'pending', selectedCandidateId: null, latitude: null, longitude: null,
+      candidates: [candidate('N/1', 'Bestaand'), candidate('N/2', 'Overig')],
+      geocodingStatus: 'ambiguous', geocodingReason: '', notes: '', reviewedAtUtc: null
+    }));
+    const review = () => ({ totalRecords: 2, pendingCount: 2, acceptedCount: 0, unresolvedCount: 0, readyForNextStep: false, records });
+    let searchCount = 0;
+    let releaseSearch;
+    const searchGate = new Promise(resolve => { releaseSearch = resolve; });
+    await page.route('https://routing-api.localtest.me/**', async route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      const reply = (status, body) => route.fulfill({ status, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(body) });
+      if (path === '/api/versions') return reply(200, ['legacy']);
+      if (path.endsWith('/address-check')) return reply(200, { state: 'completed' });
+      if (request.method() === 'GET' && path.endsWith('/review')) return reply(200, review());
+      if (request.method() === 'POST' && path.endsWith('/review/2/search')) {
+        searchCount++;
+        if (searchCount === 1) {
+          await searchGate;
+          records[0].candidates.push(candidate('N/3', 'Nieuw', 'manual_search'));
+          return reply(200, { review: review(), resultsReturned: 2, newCandidatesAdded: 1, candidateIds: ['N/3', 'n/1'] });
+        }
+        return reply(200, { review: review(), resultsReturned: 1, newCandidatesAdded: 0, candidateIds: ['N/1'] });
+      }
+      return reply(404, {});
+    });
+    await page.goto('http://127.0.0.1:18090/');
+    await page.locator('#version-select').selectOption('legacy');
+    const panel = page.locator('.manual-search');
+    const candidates = page.locator('.candidate');
+    await panel.waitFor();
+    assert.equal(await panel.evaluate(node => node.classList.contains('search-highlight')), false);
+    const request = page.waitForRequest(item => item.method() === 'POST' && item.url().endsWith('/review/2/search'));
+    await page.getByRole('button', { name: 'Zoek', exact: true }).click();
+    await request;
+    assert.equal(await panel.evaluate(node => node.classList.contains('search-highlight')), true);
+    assert.equal(await page.locator('.record-row').last().isDisabled(), true);
+    releaseSearch();
+    await page.getByText('Photon vond 2 resultaten; 1 nieuwe kandidaten toegevoegd.').waitFor();
+    assert.deepEqual(await candidates.locator('.candidate-topline strong').allTextContents(), ['Nieuw 1', 'Bestaand 1', 'Overig 1']);
+    assert.equal(await candidates.nth(0).evaluate(node => node.classList.contains('search-highlight')), true);
+    assert.equal(await candidates.nth(1).evaluate(node => node.classList.contains('search-highlight')), true);
+    assert.equal(await candidates.nth(2).evaluate(node => node.classList.contains('search-highlight')), false);
+    const border = node => getComputedStyle(node).borderTopColor;
+    assert.equal(await panel.evaluate(border), await candidates.nth(0).evaluate(border));
+    assert.equal(await panel.evaluate(border), await candidates.nth(1).evaluate(border));
+    await page.getByRole('button', { name: 'Zoek', exact: true }).click();
+    await page.getByText('Photon vond 1 resultaten; er waren geen nieuwe kandidaten.').waitFor();
+    assert.deepEqual(await candidates.locator('.candidate-topline strong').allTextContents(), ['Bestaand 1', 'Nieuw 1', 'Overig 1']);
+    await page.locator('.record-row').filter({ hasText: 'CSV-rij 3' }).click();
+    assert.equal(await panel.evaluate(node => node.classList.contains('search-highlight')), false);
+    assert.equal(await page.locator('.candidate.search-highlight').count(), 0);
+    await page.locator('.record-row').filter({ hasText: 'CSV-rij 2' }).click();
+    assert.equal(await panel.evaluate(node => node.classList.contains('search-highlight')), true);
+    assert.equal(await page.locator('.candidate.search-highlight').count(), 2);
+    await page.reload();
+    await page.locator('#version-select').selectOption('legacy');
+    await panel.waitFor();
+    assert.deepEqual(await candidates.locator('.candidate-topline strong').allTextContents(), ['Nieuw 1', 'Bestaand 1', 'Overig 1']);
+    assert.equal(await page.locator('.candidate.search-highlight').count(), 1);
+    assert.equal(await panel.evaluate(node => node.classList.contains('search-highlight')), true);
+  } finally {
+    await browser.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 test('route controls filter lines and locations, retain clustering, and restore all routes', async () => {
   await new Promise(resolve => server.listen(18090, '127.0.0.1', resolve));
   const browser = await chromium.launch({ executablePath: '/usr/bin/chromium-browser', args: ['--no-sandbox'] });

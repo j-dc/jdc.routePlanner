@@ -162,6 +162,8 @@ public sealed class ReviewStore
             var candidates = record.Candidates.ToList();
             var candidateIds = candidates.Select(candidate => candidate.CandidateId)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var resultIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var resultCandidateIds = new List<string>();
             var resultsReturned = 0;
             var newCandidatesAdded = 0;
 
@@ -169,6 +171,10 @@ public sealed class ReviewStore
             {
                 resultsReturned++;
                 var candidate = CreateManualCandidate(feature, record.Address, resultsReturned);
+                if (resultIds.Add(candidate.CandidateId))
+                {
+                    resultCandidateIds.Add(candidate.CandidateId);
+                }
                 if (candidateIds.Add(candidate.CandidateId))
                 {
                     candidates.Add(candidate);
@@ -182,7 +188,8 @@ public sealed class ReviewStore
                 {
                     Review = document,
                     ResultsReturned = resultsReturned,
-                    NewCandidatesAdded = 0
+                    NewCandidatesAdded = 0,
+                    CandidateIds = resultCandidateIds
                 };
             }
 
@@ -199,7 +206,8 @@ public sealed class ReviewStore
             {
                 Review = updatedDocument,
                 ResultsReturned = resultsReturned,
-                NewCandidatesAdded = newCandidatesAdded
+                NewCandidatesAdded = newCandidatesAdded,
+                CandidateIds = resultCandidateIds
             };
         }
         finally

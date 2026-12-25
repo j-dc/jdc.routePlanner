@@ -112,4 +112,5 @@ public sealed record PhotonSearchResponse
     public ReviewDocument Review { get; init; } = new();
     public int ResultsReturned { get; init; }
     public int NewCandidatesAdded { get; init; }
+    public List<string> CandidateIds { get; init; } = [];
 }

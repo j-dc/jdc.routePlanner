@@ -60,6 +60,7 @@ interface PhotonSearchResponse {
   review: ReviewDocument;
   resultsReturned: number;
   newCandidatesAdded: number;
+  candidateIds: string[];
 }
 
 type ReviewFilter = 'open' | 'all' | 'accepted' | 'unresolved';
@@ -91,6 +92,7 @@ export class AppComponent implements OnInit, OnDestroy {
   private inputMessageTimer: ReturnType<typeof setTimeout> | null = null;
   private autoCheckAttempted = false;
   private retryAutoCheckAfterBusy = false;
+  private readonly manualSearchResults = new Map<number, string[]>();
   versions: string[] = [];
   selectedVersion = 'new';
   versionName = '';
@@ -195,6 +197,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.savedMessage = '';
     this.document = null;
     this.activeRecordNumber = null;
+    this.manualSearchResults.clear();
     this.checkRunning = false;
     this.checkBusy = false;
     this.checkMissing = false;
@@ -544,6 +547,28 @@ export class AppComponent implements OnInit, OnDestroy {
     this.savedMessage = '';
   }
 
+  get manualSearchActive(): boolean {
+    return !!this.activeRecord && (this.manualSearchResults.has(this.activeRecord.csvRecordNumber) ||
+      this.activeRecord.candidates.some(candidate => candidate.discoveryMethod === 'manual_search'));
+  }
+
+  get displayedCandidates(): GeocodingCandidate[] {
+    const record = this.activeRecord;
+    if (!record) return [];
+    const resultIds = this.manualSearchResults.get(record.csvRecordNumber) ?? [];
+    const ranks = new Map(resultIds.map((id, index) => [id.toUpperCase(), index]));
+    const rank = (candidate: GeocodingCandidate): number =>
+      ranks.get(candidate.candidateId.toUpperCase()) ??
+      (candidate.discoveryMethod === 'manual_search' ? resultIds.length : resultIds.length + 1);
+    return [...record.candidates].sort((a, b) => rank(a) - rank(b));
+  }
+
+  isManualSearchResult(candidate: GeocodingCandidate): boolean {
+    const ids = this.manualSearchResults.get(this.activeRecordNumber ?? -1) ?? [];
+    return candidate.discoveryMethod === 'manual_search' ||
+      ids.some(id => id.toUpperCase() === candidate.candidateId.toUpperCase());
+  }
+
   setFilter(filter: ReviewFilter): void {
     this.filter = filter;
     if (!this.visibleRecords.some(record => record.csvRecordNumber === this.activeRecordNumber)) {
@@ -610,12 +635,14 @@ export class AppComponent implements OnInit, OnDestroy {
     }
 
     this.searching = true;
+    this.manualSearchResults.set(this.activeRecord.csvRecordNumber, []);
     this.errorMessage = '';
     this.savedMessage = '';
     const csvRecordNumber = this.activeRecord.csvRecordNumber;
     this.http.post<PhotonSearchResponse>(`${this.apiUrl}/api/versions/${encodeURIComponent(this.selectedVersion)}/review/${csvRecordNumber}/search`, { query }).subscribe({
       next: response => {
         this.document = response.review;
+        this.manualSearchResults.set(csvRecordNumber, response.candidateIds);
         this.searching = false;
         const added = response.newCandidatesAdded;
         this.savedMessage = added > 0

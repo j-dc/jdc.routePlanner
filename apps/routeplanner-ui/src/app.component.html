@@ -176,10 +176,10 @@
       </div>
 
       <div class="filter-bar" role="group" aria-label="Filter adressen">
-        <button type="button" [class.active]="filter === 'open'" (click)="setFilter('open')" [disabled]="saving">Open</button>
-        <button type="button" [class.active]="filter === 'all'" (click)="setFilter('all')" [disabled]="saving">Alles</button>
-        <button type="button" [class.active]="filter === 'accepted'" (click)="setFilter('accepted')" [disabled]="saving">Gereed</button>
-        <button type="button" [class.active]="filter === 'unresolved'" (click)="setFilter('unresolved')" [disabled]="saving">Onopgelost</button>
+        <button type="button" [class.active]="filter === 'open'" (click)="setFilter('open')" [disabled]="saving || searching">Open</button>
+        <button type="button" [class.active]="filter === 'all'" (click)="setFilter('all')" [disabled]="saving || searching">Alles</button>
+        <button type="button" [class.active]="filter === 'accepted'" (click)="setFilter('accepted')" [disabled]="saving || searching">Gereed</button>
+        <button type="button" [class.active]="filter === 'unresolved'" (click)="setFilter('unresolved')" [disabled]="saving || searching">Onopgelost</button>
       </div>
 
       <div class="record-list" *ngIf="visibleRecords.length; else noRecords">
@@ -188,7 +188,7 @@
           type="button"
           *ngFor="let record of visibleRecords"
           [class.selected]="record.csvRecordNumber === activeRecordNumber"
-          [disabled]="saving"
+          [disabled]="saving || searching"
           (click)="selectRecord(record)">
           <span class="record-line">
             <span class="record-id">CSV-rij {{ record.csvRecordNumber }}</span>
@@ -222,7 +222,7 @@
         <span>{{ record.candidates.length }} gevonden</span>
       </div>
 
-      <form class="manual-search" (ngSubmit)="searchPhoton()">
+      <form class="manual-search" [class.search-highlight]="manualSearchActive" (ngSubmit)="searchPhoton()">
         <label for="photon-search">Extra zoeken in Photon</label>
         <div class="manual-search-controls">
           <input
@@ -241,7 +241,7 @@
 
       <fieldset class="candidate-list" *ngIf="record.candidates.length; else noCandidates">
         <legend class="visually-hidden">Geocodingkandidaten</legend>
-        <div class="candidate" *ngFor="let candidate of record.candidates" [class.chosen]="record.selectedCandidateId === candidate.candidateId">
+        <div class="candidate" *ngFor="let candidate of displayedCandidates" [class.chosen]="record.selectedCandidateId === candidate.candidateId" [class.search-highlight]="isManualSearchResult(candidate)">
             <span class="candidate-content">
               <span class="candidate-topline">
                 <strong>{{ candidate.street || candidate.name || 'Naamloze locatie' }}{{ candidate.houseNumber ? ' ' + candidate.houseNumber : '' }}</strong>

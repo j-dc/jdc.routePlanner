@@ -34,6 +34,13 @@ const services = createServer(async (request, response) => {
     return response.end();
   }
   response.setHeader('content-type', 'application/json');
+  if (request.url.startsWith('/?q=')) {
+    const feature = (id, street) => ({
+      type: 'Feature', geometry: { type: 'Point', coordinates: [3, 50] },
+      properties: { osm_type: 'N', osm_id: id, street, housenumber: '1', postcode: '8500', city: 'Teststad', countrycode: 'BE' }
+    });
+    return response.end(JSON.stringify({ features: [feature(2, 'Nieuw'), feature(1, 'Bestaand'), feature(2, 'Nieuw')] }));
+  }
   if (request.url.startsWith('/matrix/status/')) return response.end(JSON.stringify({ state: matrixState }));
   if (request.url === '/matrix/start') {
     if (matrixState === 'running') {
@@ -229,6 +236,31 @@ test('reviews remain isolated and reject reports for different input', async () 
   const response = await fetch(`${baseUrl}/api/versions/${firstVersion}/review`);
   assert.equal(response.status, 409);
   assert.equal((await fetch(`${baseUrl}/api/versions/not-a-version/review`)).status, 404);
+});
+
+test('manual search returns distinct result IDs including existing candidates', async () => {
+  const version = (await (await upload(csv)).json()).id;
+  await writeVersionFile(version, 'address-check.json', JSON.stringify({
+    createdAtUtc: '2026-01-01T00:00:00Z',
+    inputSha256: createHash('sha256').update(csv).digest('hex'),
+    totalRecords: 1,
+    results: [{ csvRecordNumber: 2, status: 'needs_review', candidates: [
+      { candidateId: 'n/1', geometryIsValid: true, latitude: 50, longitude: 3 }
+    ] }]
+  }));
+  const url = `${baseUrl}/api/versions/${version}/review/2/search`;
+  const request = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: 'Teststraat' }) };
+  const response = await fetch(url, request);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.resultsReturned, 3);
+  assert.equal(result.newCandidatesAdded, 1);
+  assert.deepEqual(result.candidateIds, ['N/2', 'N/1']);
+  assert.deepEqual(result.review.records[0].candidates.map(candidate => candidate.candidateId), ['n/1', 'N/2']);
+  assert.equal(result.review.records[0].candidates[1].discoveryMethod, 'manual_search');
+  const repeated = await (await fetch(url, request)).json();
+  assert.equal(repeated.newCandidatesAdded, 0);
+  assert.deepEqual(repeated.candidateIds, ['N/2', 'N/1']);
 });
 
 test('matrix calculation rejects unknown versions and incomplete or stale reviews', async () => {

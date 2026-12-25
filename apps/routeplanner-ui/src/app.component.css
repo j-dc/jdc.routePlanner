@@ -117,6 +117,7 @@ h1 { margin-bottom: 0; font-size: 21px; line-height: 1.15; }
 .candidate { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 6px; }
 .candidate:hover { border-color: #93b7a3; }
 .candidate.chosen { border-color: var(--forest); background: #f1f7f3; box-shadow: inset 0 0 0 1px var(--forest); }
+.manual-search.search-highlight, .candidate.search-highlight { border-color: #b46b00; box-shadow: inset 0 0 0 1px #b46b00; }
 .candidate-content { display: grid; gap: 4px; min-width: 0; width: 100%; }
 .candidate-topline { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .candidate-topline strong { overflow-wrap: anywhere; font-size: 13px; }
