@@ -1,28 +1,41 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 const entrypoint = resolve(dirname(fileURLToPath(import.meta.url)), '../containers/photon/entrypoint.sh');
-const image = 'jdc-route-planner-setup-update-geocode-database';
+const image = process.env.PHOTON_TEST_IMAGE || 'jdc-route-planner-setup-update-geocode-database';
+
+function dataMount(path, readOnly = false) {
+  const volume = process.env.TEST_SCRATCH_VOLUME;
+  if (!volume) return `type=bind,src=${path},dst=/geocoder${readOnly ? ',readonly' : ''}`;
+  const subpath = relative('/scratch', path);
+  if (!subpath || isAbsolute(subpath) || subpath === '..' || subpath.startsWith('../'))
+    throw new Error('Photon test data must be inside the test scratch volume.');
+  return `type=volume,src=${volume},volume-subpath=${subpath},dst=/geocoder${readOnly ? ',readonly' : ''}`;
+}
 
 test('Photon update reports unwritable storage before downloading', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'photon-permissions-'));
   const data = join(directory, 'geocoder');
+  const entrypointFixture = join(directory, 'entrypoint.sh');
   try {
     await chmod(directory, 0o755);
     await mkdir(data, { mode: 0o755 });
+    if (!process.env.TEST_SCRATCH_VOLUME) {
+      await writeFile(entrypointFixture, (await readFile(entrypoint, 'utf8')).replace(/\r\n/g, '\n'));
+    }
 
     const run = (mode, root = false) => {
       const result = spawnSync('docker', [
         'run', '--rm', '--network', 'none', '--read-only', '--tmpfs', '/tmp',
         ...(root ? ['--user', '0:0', '--cap-drop', 'ALL', '--cap-add', 'CHOWN',
           '--cap-add', 'DAC_OVERRIDE', '--cap-add', 'FOWNER'] : []),
-        '--mount', `type=bind,src=${data},dst=/geocoder`,
-        '--mount', `type=bind,src=${entrypoint},dst=/app/entrypoint.sh,readonly`,
+        '--mount', dataMount(data),
+        ...(!process.env.TEST_SCRATCH_VOLUME ? ['--mount', `type=bind,src=${entrypointFixture},dst=/app/entrypoint.sh,readonly`] : []),
         '-e', 'GEOCODER_DATA_ROOT=/geocoder', '--entrypoint', 'bash', image, '/app/entrypoint.sh', mode
       ], { encoding: 'utf8' });
       if (result.error) throw result.error;
@@ -30,7 +43,7 @@ test('Photon update reports unwritable storage before downloading', async () => 
     };
 
     let result = run('update');
-    assert.equal(result.status, 1);
+    assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /Geocoder data directory '\/geocoder' is not writable/);
     await chmod(data, 0o777);
     await mkdir(join(data, 'downloads'), { mode: 0o755 });
@@ -59,7 +72,7 @@ test('Photon update reports unwritable storage before downloading', async () => 
     }
     const owners = spawnSync('docker', [
       'run', '--rm', '--network', 'none',
-      '--mount', `type=bind,src=${data},dst=/geocoder,readonly`,
+      '--mount', dataMount(data, true),
       '--entrypoint', 'stat', image, '-c', '%u:%g',
       '/geocoder', '/geocoder/downloads', '/geocoder/downloads/cached',
       '/geocoder/current/photon_data/index'
@@ -71,7 +84,7 @@ test('Photon update reports unwritable storage before downloading', async () => 
     assert.equal((await stat(join(directory, 'outside'))).uid, outsideOwner);
     const readIndex = spawnSync('docker', [
       'run', '--rm', '--network', 'none',
-      '--mount', `type=bind,src=${data},dst=/geocoder,readonly`,
+      '--mount', dataMount(data, true),
       '--entrypoint', 'cat', image, '/geocoder/current/photon_data/index'
     ], { encoding: 'utf8' });
     if (readIndex.error) throw readIndex.error;
@@ -83,7 +96,7 @@ test('Photon update reports unwritable storage before downloading', async () => 
   } finally {
     const cleanup = spawnSync('docker', [
       'run', '--rm', '--network', 'none', '--user', '0:0',
-      '--mount', `type=bind,src=${data},dst=/geocoder`,
+      '--mount', dataMount(data),
       '--entrypoint', 'sh', image, '-c',
       'rm -rf /geocoder/downloads /geocoder/current /geocoder/previous-test'
     ], { encoding: 'utf8' });

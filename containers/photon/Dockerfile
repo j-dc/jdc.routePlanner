@@ -23,6 +23,7 @@ RUN addgroup -S -g 10001 photon \
 WORKDIR /app
 COPY containers/photon/entrypoint.sh /app/entrypoint.sh
 RUN mv /app-photon.jar /app/photon.jar \
+    && sed -i 's/\r$//' /app/entrypoint.sh \
     && chmod +x /app/entrypoint.sh \
     && chown -R photon:photon /app
 

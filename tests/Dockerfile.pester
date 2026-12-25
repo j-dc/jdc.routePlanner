@@ -1,0 +1,29 @@
+FROM base AS pester
+USER root
+RUN apk add --no-cache docker-cli \
+    && curl --fail --location --silent --show-error \
+        https://www.powershellgallery.com/api/v2/package/Pester/5.7.1 -o /tmp/pester.zip \
+    && echo '4a27904c6814a5fbe4758f8e49861f6a1994aee77b71165a5c43c0371ba6c580  /tmp/pester.zip' | sha256sum -c - \
+    && pwsh -NoLogo -NoProfile -Command 'Expand-Archive /tmp/pester.zip /usr/local/share/powershell/Modules/Pester/5.7.1' \
+    && rm /tmp/pester.zip
+WORKDIR /workspace
+COPY tests/ tests/
+COPY scripts/ scripts/
+COPY containers/ containers/
+COPY compose.yaml compose.setup.yaml compose.certificates.yaml compose.tests.yaml ./
+USER 10001:10001
+ENTRYPOINT ["pwsh", "-NoLogo", "-NoProfile", "-File", "/workspace/tests/run-pester.ps1"]
+
+FROM geometry AS geometry-tests
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends libicu74 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=pester /usr/local/share/powershell/Modules/Pester /usr/local/share/powershell/Modules/Pester
+COPY tests/ /workspace/tests/
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0
+USER 1654:1654
+ENTRYPOINT ["pwsh", "-NoLogo", "-NoProfile", "-File", "/workspace/tests/run-pester.ps1"]
+
+FROM pester AS docker-tests
+USER root
+ENV HOME=/tmp

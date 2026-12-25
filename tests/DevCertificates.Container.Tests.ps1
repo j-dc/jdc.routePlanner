@@ -5,10 +5,19 @@ BeforeAll {
     function Invoke-CertificateContainer {
         param([string]$Directory)
 
-        $volume = "${Directory}:/certificates"
+        $mount = if ($env:TEST_SCRATCH_VOLUME) {
+            $relative = [System.IO.Path]::GetRelativePath('/scratch', $Directory).Replace('\', '/')
+            if ([System.IO.Path]::IsPathRooted($relative) -or $relative -match '^\.\.(?:/|$)') {
+                throw 'The certificate test directory must be inside the test scratch volume.'
+            }
+            "type=volume,source=$($env:TEST_SCRATCH_VOLUME),target=/certificates,volume-subpath=$relative"
+        }
+        else {
+            "type=bind,source=$Directory,target=/certificates"
+        }
         $arguments = @('run', '--rm', '--network', 'none', '--read-only', '--tmpfs', '/tmp',
             '--cap-drop', 'ALL', '--cap-add', 'SETUID', '--cap-add', 'SETGID',
-            '--security-opt', 'no-new-privileges:true', '-v', $volume, $env:DEV_CERT_TEST_IMAGE)
+            '--security-opt', 'no-new-privileges:true', '--mount', $mount, $env:DEV_CERT_TEST_IMAGE)
         $output = @(& docker @arguments 2>&1)
         [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = ($output -join "`n") }
     }

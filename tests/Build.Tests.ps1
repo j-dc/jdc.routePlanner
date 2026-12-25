@@ -8,6 +8,9 @@ BeforeAll {
 Describe 'Uncached image builds' {
     BeforeEach {
         $script:previousDirectory = $env:DEV_CERTIFICATES_DIR
+        $script:previousPesterExport = $env:TEST_PESTER_EXPORT_DIR
+        $script:previousTestImagePrefix = $env:TEST_IMAGE_PREFIX
+        $script:previousTestScratchVolume = $env:TEST_SCRATCH_VOLUME
         $global:buildDockerCalls = [System.Collections.Generic.List[object]]::new()
         $global:buildFailure = ''
         $global:buildCertificateDirectory = $null
@@ -46,6 +49,9 @@ Describe 'Uncached image builds' {
 
     AfterEach {
         $env:DEV_CERTIFICATES_DIR = $script:previousDirectory
+        $env:TEST_PESTER_EXPORT_DIR = $script:previousPesterExport
+        $env:TEST_IMAGE_PREFIX = $script:previousTestImagePrefix
+        $env:TEST_SCRATCH_VOLUME = $script:previousTestScratchVolume
     }
 
     AfterAll {
@@ -57,7 +63,7 @@ Describe 'Uncached image builds' {
         & $script:buildScript -Confirm:$false
 
         $builds = @($global:buildDockerCalls | Where-Object { $_ -contains 'build' })
-        $builds.Count | Should -Be 4
+        $builds.Count | Should -Be 5
         foreach ($build in $builds) {
             $build | Should -Contain '--no-cache'
             $build | Should -Contain '--profile'
@@ -70,6 +76,7 @@ Describe 'Uncached image builds' {
         $builds[1] | Should -Not -Contain 'powershell-base'
         $builds[2] | Should -Contain (Join-Path $PSScriptRoot '..\compose.setup.yaml' | Resolve-Path | Select-Object -ExpandProperty Path)
         $builds[3] | Should -Contain (Join-Path $PSScriptRoot '..\compose.certificates.yaml' | Resolve-Path | Select-Object -ExpandProperty Path)
+        $builds[4] | Should -Contain (Join-Path $PSScriptRoot '..\compose.tests.yaml' | Resolve-Path | Select-Object -ExpandProperty Path)
         @($global:buildDockerCalls | Where-Object { $_ -contains 'up' -or $_ -contains 'pull' }).Count | Should -Be 0
         $global:buildCertificateDirectory | Should -Not -BeNullOrEmpty
         $env:DEV_CERTIFICATES_DIR | Should -BeNullOrEmpty
@@ -87,6 +94,7 @@ Describe 'Uncached image builds' {
         @{ File = 'compose.yaml' }
         @{ File = 'compose.setup.yaml' }
         @{ File = 'compose.certificates.yaml' }
+        @{ File = 'compose.tests.yaml' }
     ) {
         $global:buildFailure = "config:$File"
         { & $script:buildScript -Confirm:$false } | Should -Throw '*configuration validation failed*'
@@ -104,6 +112,7 @@ Describe 'Uncached image builds' {
         @{ Failure = 'future-service'; Count = 2 }
         @{ Failure = 'compose.setup.yaml'; Count = 3 }
         @{ Failure = 'compose.certificates.yaml'; Count = 4 }
+        @{ Failure = 'compose.tests.yaml'; Count = 5 }
     ) {
         $env:DEV_CERTIFICATES_DIR = $TestDrive
         $global:buildFailure = $Failure

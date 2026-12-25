@@ -1,0 +1,49 @@
+FROM node:26.13.1-bookworm-slim AS node
+
+FROM api AS api-tests
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/lib/x86_64-linux-gnu/libatomic.so.1 /usr/lib/x86_64-linux-gnu/libatomic.so.1
+COPY tests/ /tests/
+ENTRYPOINT ["node", "/tests/run-api.mjs"]
+
+FROM vroom AS vroom-tests
+COPY tests/ /tests/
+ENTRYPOINT ["node", "--test"]
+
+FROM vroom-tests AS route-tests
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends libicu72 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=api /app/ /api/
+COPY --from=api /usr/share/dotnet/ /usr/share/dotnet/
+ENV PATH="/usr/share/dotnet:${PATH}" DOTNET_ROOT=/usr/share/dotnet TEST_API_DLL=/api/RoutePlanner.Api.dll
+USER 1654:1654
+ENTRYPOINT ["node", "/tests/run-api.mjs"]
+
+FROM pdf AS pdf-tests
+COPY containers/driver-pdf/ /workspace/containers/driver-pdf/
+COPY tests/DriverPdf.Tests.py /workspace/tests/DriverPdf.Tests.py
+WORKDIR /tmp
+ENTRYPOINT ["python3", "/workspace/tests/DriverPdf.Tests.py"]
+
+FROM browser AS browser-tests
+USER root
+RUN apk add --no-cache openssl
+COPY --from=ui /usr/share/nginx/html /frontend
+COPY tests/ /tests/
+RUN sed -i 's/\r$//' /tests/run-browser.sh
+USER 1654:1654
+ENTRYPOINT ["/bin/sh", "/tests/run-browser.sh"]
+
+FROM photon AS photon-tests
+USER root
+RUN apk add --no-cache docker-cli libstdc++ libatomic
+COPY --from=node:26.13.1-alpine /usr/local/bin/node /usr/local/bin/node
+COPY tests/Photon.Permissions.Tests.mjs /workspace/tests/Photon.Permissions.Tests.mjs
+COPY containers/photon/entrypoint.sh /workspace/containers/photon/entrypoint.sh
+ENV HOME=/tmp
+ENTRYPOINT ["node", "--test", "/workspace/tests/Photon.Permissions.Tests.mjs"]
+
+FROM node:26.13.1-alpine AS https-tests
+COPY tests/Traefik.Https.Tests.mjs /tests/Traefik.Https.Tests.mjs
+ENTRYPOINT ["node", "--test", "/tests/Traefik.Https.Tests.mjs"]

@@ -1,0 +1,370 @@
+name: jdc-route-planner-tests
+
+services:
+  powershell-base:
+    image: jdc-route-planner/powershell-base:7.7.0-alpine-3.24.4
+    build:
+      context: .
+      dockerfile: containers/powershell/Dockerfile
+
+  geometry-image:
+    build:
+      context: .
+      dockerfile: containers/extract-osm-geometry/Dockerfile
+      additional_contexts:
+        base: service:powershell-base
+
+  powershell:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile.pester
+      target: pester
+      additional_contexts:
+        base: service:powershell-base
+    environment:
+      TEST_PESTER_SUITE: PowerShell
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  pester-export:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile.pester
+      target: pester
+      additional_contexts:
+        base: service:powershell-base
+    entrypoint:
+      - pwsh
+      - -NoLogo
+      - -NoProfile
+      - -Command
+      - Copy-Item -Path /usr/local/share/powershell/Modules/Pester -Destination /export -Recurse
+    volumes:
+      - type: bind
+        source: ${TEST_PESTER_EXPORT_DIR:?Set TEST_PESTER_EXPORT_DIR to a temporary directory}
+        target: /export
+        bind:
+          create_host_path: false
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  geometry:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile.pester
+      target: geometry-tests
+      additional_contexts:
+        base: service:powershell-base
+        geometry: service:geometry-image
+    environment:
+      TEST_PESTER_SUITE: Geometry
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  api-image:
+    build:
+      context: .
+      dockerfile: containers/routeplanner-api/Dockerfile
+
+  vroom-image:
+    build:
+      context: .
+      dockerfile: containers/vroom-worker/Dockerfile
+
+  pdf-image:
+    build:
+      context: .
+      dockerfile: containers/driver-pdf/Dockerfile
+
+  ui-image:
+    build:
+      context: .
+      dockerfile: apps/routeplanner-ui/Dockerfile
+
+  browser-image:
+    build:
+      context: .
+      dockerfile: containers/render-route-maps/Dockerfile
+
+  api:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile.runners
+      target: api-tests
+      additional_contexts:
+        api: service:api-image
+    environment:
+      TEST_NODE_SUITE: Api
+      Review__PhotonApiBaseUrl: http://127.0.0.1:8181/
+      AddressCheck__BrokerUrl: http://127.0.0.1:8181/
+      AddressCheck__PhotonStatusUrl: http://127.0.0.1:8181/photon
+      Matrix__WorkerUrl: http://127.0.0.1:8181/matrix/
+      Route__WorkerUrl: http://127.0.0.1:8181/route/
+      DriverPdf__WorkerUrl: http://127.0.0.1:8181/pdf/
+      Logging__LogLevel__Default: Warning
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /input:uid=1654,gid=1654,mode=700
+      - /source:uid=1654,gid=1654,mode=700
+      - /review:uid=1654,gid=1654,mode=700
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  broker:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile.runners
+      target: api-tests
+      additional_contexts:
+        api: service:api-image
+    environment:
+      TEST_NODE_SUITE: Broker
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /jobs:uid=1654,gid=1654,mode=700
+      - /var/run:uid=1654,gid=1654,mode=700
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  matrix:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile.runners
+      target: api-tests
+      additional_contexts:
+        api: service:api-image
+    entrypoint: ["node", "--test", "/tests/MatrixWorker.Tests.mjs"]
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  vroom:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile.runners
+      target: vroom-tests
+      additional_contexts:
+        vroom: service:vroom-image
+    command: ["/tests/VroomWorker.Tests.mjs", "/tests/RouteGeometry.Tests.mjs"]
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  routes:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile.runners
+      target: route-tests
+      additional_contexts:
+        api: service:api-image
+        vroom: service:vroom-image
+    environment:
+      TEST_NODE_SUITE: Routes
+      Matrix__WorkerUrl: http://127.0.0.1:18181/matrix/
+      Route__WorkerUrl: http://127.0.0.1:8083/
+      Logging__LogLevel__Default: Warning
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /input:uid=1654,gid=1654,mode=700
+      - /source:uid=1654,gid=1654,mode=700
+      - /review:uid=1654,gid=1654,mode=700
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  pdf:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile.runners
+      target: pdf-tests
+      additional_contexts:
+        pdf: service:pdf-image
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  browser:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile.runners
+      target: browser-tests
+      additional_contexts:
+        browser: service:browser-image
+        ui: service:ui-image
+    extra_hosts:
+      - routeplanner-ui:127.0.0.1
+      - routeplanner-api:127.0.0.1
+      - routing.localtest.me:127.0.0.1
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /jobs:uid=1654,gid=1654,mode=700
+      - /output:uid=1654,gid=1654,mode=700
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  certificate-fixture:
+    image: ${TEST_IMAGE_PREFIX:-jdc-route-planner-tests}-certificates:local
+    build:
+      context: .
+      dockerfile: containers/dev-certificates/Dockerfile
+    volumes:
+      - test-scratch:/certificates
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]
+    security_opt: [no-new-privileges:true]
+
+  certificates:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile.pester
+      target: docker-tests
+      additional_contexts:
+        base: service:powershell-base
+        certificate: service:certificate-fixture
+    environment:
+      TEST_PESTER_SUITE: Certificates
+      DEV_CERT_TEST_IMAGE: ${TEST_IMAGE_PREFIX:-jdc-route-planner-tests}-certificates:local
+      TEST_SCRATCH_VOLUME: ${TEST_SCRATCH_VOLUME:-jdc-route-planner-tests-scratch}
+      TMPDIR: /scratch
+    volumes:
+      - test-scratch:/scratch
+      - /var/run/docker.sock:/var/run/docker.sock
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  photon-image:
+    image: ${TEST_IMAGE_PREFIX:-jdc-route-planner-tests}-photon:local
+    build:
+      context: .
+      dockerfile: containers/photon/Dockerfile
+
+  photon:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile.runners
+      target: photon-tests
+      additional_contexts:
+        photon: service:photon-image
+    environment:
+      PHOTON_TEST_IMAGE: ${TEST_IMAGE_PREFIX:-jdc-route-planner-tests}-photon:local
+      TEST_SCRATCH_VOLUME: ${TEST_SCRATCH_VOLUME:-jdc-route-planner-tests-scratch}
+      TMPDIR: /scratch
+    volumes:
+      - test-scratch:/scratch
+      - /var/run/docker.sock:/var/run/docker.sock
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  https-backend:
+    image: node:26.13.1-alpine
+    command:
+      - node
+      - -e
+      - |
+        const http = require('node:http');
+        const serve = (req, res) => res.end(req.headers.host);
+        http.createServer(serve).listen(8080, '0.0.0.0');
+        http.createServer(serve).listen(2322, '0.0.0.0');
+    networks:
+      test-network:
+        aliases: [routeplanner-ui, routeplanner-api, photon]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  https-proxy:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile.test-proxy
+    command:
+      - --providers.file.filename=/etc/traefik/normal.yaml
+      - --entrypoints.web.address=:8000
+      - --entrypoints.websecure.address=:8443
+    volumes:
+      - test-scratch:/certificates:ro
+    depends_on: [https-backend]
+    networks:
+      test-network:
+        aliases: [traefik]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    security_opt: [no-new-privileges:true]
+
+  https-proxy-invalid:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile.test-proxy
+    command:
+      - --providers.file.filename=/etc/traefik/invalid.yaml
+      - --entrypoints.web.address=:8000
+      - --entrypoints.websecure.address=:8443
+    volumes:
+      - test-scratch:/certificates:ro
+    depends_on: [https-backend]
+    networks:
+      test-network:
+        aliases: [traefik-invalid]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    security_opt: [no-new-privileges:true]
+
+  https:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile.runners
+      target: https-tests
+    environment:
+      TEST_CERT_DIR: /certificates/route-planner-dev
+    volumes:
+      - test-scratch:/certificates:ro
+    depends_on: [https-proxy, https-proxy-invalid]
+    networks: [test-network]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+volumes:
+  test-scratch:
+    name: ${TEST_SCRATCH_VOLUME:-jdc-route-planner-tests-scratch}
+
+networks:
+  test-network:
+    internal: true

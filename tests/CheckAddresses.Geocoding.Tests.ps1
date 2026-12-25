@@ -16,8 +16,8 @@ Describe 'Resolve-PhotonAddress' {
 
             $result = Resolve-PhotonAddress -GeocoderUri ([uri]'http://photon:2322/api/') -Address $address -Cache $cache
 
-            $result.Status | Should Be 'valid'
-            $result.Longitude | Should Be 3.2247
+            $result.Status | Should -Be 'valid'
+            $result.Longitude | Should -Be 3.2247
             Assert-MockCalled Invoke-RestMethod -Times 1 -Exactly
         }
     }
@@ -37,8 +37,8 @@ Describe 'Resolve-PhotonAddress' {
 
             $result = Resolve-PhotonAddress -GeocoderUri ([uri]'http://photon:2322/api/') -Address $address -Cache $cache
 
-            $result.Status | Should Be 'needs_review'
-            $result.Reason | Should Be 'no_unique_strong_address_match'
+            $result.Status | Should -Be 'needs_review'
+            $result.Reason | Should -Be 'no_unique_strong_address_match'
         }
     }
 
@@ -57,9 +57,9 @@ Describe 'Resolve-PhotonAddress' {
 
             $result = Resolve-PhotonAddress -GeocoderUri ([uri]'http://photon:2322/api/') -Address $address -Cache $cache
 
-            $result.Status | Should Be 'valid'
-            $result.Reason | Should Be 'strong_address_match_municipality_missing'
-            $result.Candidates[0].MatchedFieldCount | Should Be 3
+            $result.Status | Should -Be 'valid'
+            $result.Reason | Should -Be 'strong_address_match_municipality_missing'
+            $result.Candidates[0].MatchedFieldCount | Should -Be 3
         }
     }
 
@@ -89,12 +89,12 @@ Describe 'Resolve-PhotonAddress' {
 
             $result = Resolve-PhotonAddress -GeocoderUri ([uri]'http://photon:2322/api/') -Address $address -Cache $cache
 
-            $result.Status | Should Be 'valid'
-            $result.Reason | Should Be 'first_house_number_from_compound_matched'
-            $result.Longitude | Should Be 3.3
-            $script:photonRequestCount | Should Be 3
-            ($result.Candidates | Where-Object CandidateId -eq 'N/8').MatchedFieldCount | Should Be 3
-            ($result.Candidates | Where-Object CandidateId -eq 'N/9').HouseNumberMatchMode | Should Be 'first_number_from_compound'
+            $result.Status | Should -Be 'valid'
+            $result.Reason | Should -Be 'first_house_number_from_compound_matched'
+            $result.Longitude | Should -Be 3.3
+            $script:photonRequestCount | Should -Be 3
+            ($result.Candidates | Where-Object CandidateId -eq 'N/8').MatchedFieldCount | Should -Be 3
+            ($result.Candidates | Where-Object CandidateId -eq 'N/9').HouseNumberMatchMode | Should -Be 'first_number_from_compound'
         }
     }
 
@@ -113,9 +113,9 @@ Describe 'Resolve-PhotonAddress' {
 
             $result = Resolve-PhotonAddress -GeocoderUri ([uri]'http://photon:2322/api/') -Address $address -Cache $cache
 
-            $result.Status | Should Be 'valid'
-            $result.Reason | Should Be 'first_house_number_from_compound_matched'
-            $result.Longitude | Should Be 3.4
+            $result.Status | Should -Be 'valid'
+            $result.Reason | Should -Be 'first_house_number_from_compound_matched'
+            $result.Longitude | Should -Be 3.4
         }
     }
 
@@ -134,9 +134,9 @@ Describe 'Resolve-PhotonAddress' {
 
             $result = Resolve-PhotonAddress -GeocoderUri ([uri]'http://photon:2322/api/') -Address $address -Cache $cache
 
-            $result.Status | Should Be 'valid'
-            $result.Reason | Should Be 'strong_address_match_municipality_differs'
-            $result.Candidates[0].MunicipalityMatchState | Should Be 'mismatch'
+            $result.Status | Should -Be 'valid'
+            $result.Reason | Should -Be 'strong_address_match_municipality_differs'
+            $result.Candidates[0].MunicipalityMatchState | Should -Be 'mismatch'
         }
     }
 
@@ -155,8 +155,8 @@ Describe 'Resolve-PhotonAddress' {
 
             $result = Resolve-PhotonAddress -GeocoderUri ([uri]'http://photon:2322/api/') -Address $address -Cache $cache
 
-            $result.Status | Should Be 'ambiguous'
-            $result.CandidateCount | Should Be 2
+            $result.Status | Should -Be 'ambiguous'
+            $result.CandidateCount | Should -Be 2
         }
     }
 
@@ -183,12 +183,12 @@ Describe 'Resolve-PhotonAddress' {
             $firstResult = Resolve-PhotonAddress -GeocoderUri ([uri]'http://photon:2322/api/') -Address $address -Cache $cache
             $secondResult = Resolve-PhotonAddress -GeocoderUri ([uri]'http://photon:2322/api/') -Address $address -Cache $cache
 
-            $firstResult.Status | Should Be 'valid'
-            $firstResult.GeocoderAttempts | Should Be 3
-            $secondResult.Status | Should Be 'valid'
-            $secondResult.FromCache | Should Be $true
-            $secondResult.GeocoderAttempts | Should Be 0
-            $script:photonRequestCount | Should Be 3
+            $firstResult.Status | Should -Be 'valid'
+            $firstResult.GeocoderAttempts | Should -Be 3
+            $secondResult.Status | Should -Be 'valid'
+            $secondResult.FromCache | Should -Be $true
+            $secondResult.GeocoderAttempts | Should -Be 0
+            $script:photonRequestCount | Should -Be 3
         }
     }
 }

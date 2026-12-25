@@ -1,0 +1,9 @@
+FROM alpine:3.24.4 AS config
+COPY containers/proxy/dynamic.yaml /original.yaml
+RUN sed 's@/certificates/@/certificates/route-planner-dev/@g' /original.yaml > /normal.yaml \
+    && sed 's@/certificates/route-planner-dev/routing.localtest.me.key@/certificates/route-planner-dev/routing-api.localtest.me.key@g' \
+        /normal.yaml > /invalid.yaml
+
+FROM traefik:3.7.19
+COPY --from=config /normal.yaml /etc/traefik/normal.yaml
+COPY --from=config /invalid.yaml /etc/traefik/invalid.yaml

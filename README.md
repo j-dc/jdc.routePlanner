@@ -4,14 +4,28 @@ Dit project helpt een pakketbezorger om afleverroutes te plannen. Je geeft een l
 
 Alle effectieve workflowstappen draaien in containers, inclusief de PowerShell-entrypoints. Scripts in `./scripts/` zijn dunne hostlaunchers: `setup.ps1` bouwt centraal alle benodigde containerimages en kan databereiding uitvoeren; `build.ps1` herbouwt alle eigen images zonder buildcache; `start.ps1` start de langlopende services zonder build of health-wait; `stop.ps1` stopt de containers uit beide Compose-stacks; `cleanup.ps1` verwijdert de containers en stacknetwerken zonder volumes of data te wissen; de overige workflow-scripts voeren hun eenmalige workflowcontainer uit met vooraf gebouwde images. De host voert zelf geen workflow- of dataverwerkingslogica uit. Een uitzondering is `devCertificates.ps1`: de optionele installatie van een vertrouwensanker moet op de Windows- of Linux-host gebeuren. De beoogde workflow plant pakketbezorging voor ongeveer 400 adressen en een lijst van ongeveer 10 chauffeurs. Iedere geselecteerde chauffeur krijgt minstens één levering. OSM-data en Valhalla-tegels worden in containers voorbereid of bijgewerkt buiten een normale planningsrun. Adresgeocodering is een aparte stap: OSM-routeringsdata zet adressen niet vanzelf om naar coördinaten.
 
-Herbouw alle eigen images uit de runtime-, setup- en certificatenstack zonder Docker-buildcache:
+Herbouw alle eigen images uit de runtime-, setup-, certificaten- en teststack zonder Docker-buildcache:
 
 ```powershell
 .\scripts\build.ps1
 .\scripts\start.ps1
 ```
 
-`build.ps1` bouwt eerst de gedeelde PowerShell-basisimage. De build kan lang duren en vereist internettoegang. Externe images zonder eigen Dockerfile worden niet herbouwd of expliciet opgehaald. Er worden geen containers gestart of herstart en geen kaartdata, geocoderdata of certificaten gegenereerd. De nieuwe images worden pas actief na `start.ps1`; wacht eerst tot lopende taken zijn afgerond. Gebruik `.\scripts\build.ps1 -WhatIf` om de build over te slaan.
+`build.ps1` bouwt eerst de gedeelde PowerShell-basisimage. De build kan lang duren en vereist internettoegang. Externe images zonder eigen Dockerfile worden niet herbouwd of expliciet opgehaald. Er worden geen containers gestart of herstart, tests uitgevoerd of kaartdata, geocoderdata of certificaten gegenereerd. De nieuwe images worden pas actief na `start.ps1`; wacht eerst tot lopende taken zijn afgerond. Gebruik `.\scripts\build.ps1 -WhatIf` om de build over te slaan.
+
+## Tests
+
+Voer vanuit PowerShell 7.2 of hoger alle tests uit met:
+
+```powershell
+.\scripts\runTests.ps1
+```
+
+Kies een of meer onderdelen met bijvoorbeeld `.\scripts\runTests.ps1 -Suite PowerShell,Geometry`. De beschikbare onderdelen zijn `PowerShell`, `Geometry`, `Api`, `Broker`, `Matrix`, `Vroom`, `Routes`, `Pdf`, `Browser`, `Certificates`, `Photon` en `Https`. `-WhatIf` voert geen tests uit. De eerste run bouwt de benodigde testimages en vereist internet; daarna draait de testcode met synthetische gegevens. Docker Compose, een bereikbare Docker-daemon en een amd64-containeromgeving zijn vereist.
+
+Pester 5.7.1 is onderdeel van de testimages; installatie op de host is niet nodig. Op Windows worden vijf Windows-specifieke, gemockte vertrouwensstoretests op de host uitgevoerd, omdat Linux-containers geen Windows-API's bieden. De runner kopieert daarvoor Pester tijdelijk uit de testimage en verwijdert die kopie daarna. Op andere systemen worden deze Windows-specifieke tests overgeslagen.
+
+De `Certificates`- en `Photon`-integratietests hebben toegang tot de Docker-socket nodig om tijdelijke testcontainers te starten. **Deze socket geeft uitgebreide rechten op de Docker-daemon**; voer deze onderdelen uitsluitend uit in een vertrouwde lokale omgeving. Er worden geen echte invoer, uitvoer of certificaten gekoppeld. De tests gebruiken een aparte Compose-projectnaam en het blijvende testvolume `jdc-route-planner-tests-scratch` voor synthetische gegevens en certificaten. De runner verwijdert zijn containers en netwerk, maar geen volumes, testimages of bestaande applicatieservices. Docker Compose kan bij het stoppen van een voltooide testcontainer `Aborting on container exit` tonen; de exitcode bepaalt of de test geslaagd is.
 
 ## Ontwikkelcertificaten
 

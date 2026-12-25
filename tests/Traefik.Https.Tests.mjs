@@ -6,10 +6,11 @@ import https from 'node:https';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 
-const root = await readFile('/certificates/root-ca.crt');
+const certificateDirectory = process.env.TEST_CERT_DIR || '/certificates';
+const root = await readFile(`${certificateDirectory}/root-ca.crt`);
 const certificates = {
-  'routing.localtest.me': new X509Certificate(await readFile('/certificates/routing.localtest.me.crt')),
-  'routing-api.localtest.me': new X509Certificate(await readFile('/certificates/routing-api.localtest.me.crt')),
+  'routing.localtest.me': new X509Certificate(await readFile(`${certificateDirectory}/routing.localtest.me.crt`)),
+  'routing-api.localtest.me': new X509Certificate(await readFile(`${certificateDirectory}/routing-api.localtest.me.crt`)),
 };
 
 function request(hostname, secure, proxy = 'traefik') {
