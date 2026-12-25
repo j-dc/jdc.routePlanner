@@ -2,7 +2,16 @@
 
 Dit project helpt een pakketbezorger om afleverroutes te plannen. Je geeft een lijst met adressen op en kiest hoeveel ritten er nodig zijn of hoeveel chauffeurs beschikbaar zijn. De huidige routeberekening probeert de totale afstand te beperken, met een instelbaar maximaal verschil tussen de totale duren (rijtijd, levertijd en herlaadtijd). Per chauffeur kan een PDF met een geordende afleverlijst worden gemaakt. Het vergelijkingsrapport met bestaande routes is nog een toekomstige stap.
 
-Alle effectieve workflowstappen draaien in containers, inclusief de PowerShell-entrypoints. Scripts in `./scripts/` zijn dunne hostlaunchers: `setup.ps1` bouwt centraal alle benodigde containerimages en kan databereiding uitvoeren; `start.ps1` start de langlopende services zonder build of health-wait; `stop.ps1` stopt de containers uit beide Compose-stacks; `cleanup.ps1` verwijdert de containers en stacknetwerken zonder volumes of data te wissen; de overige workflow-scripts voeren hun eenmalige workflowcontainer uit met vooraf gebouwde images. De host voert zelf geen workflow- of dataverwerkingslogica uit. Een uitzondering is `devCertificates.ps1`: de optionele installatie van een vertrouwensanker moet op de Windows- of Linux-host gebeuren. De beoogde workflow plant pakketbezorging voor ongeveer 400 adressen en een lijst van ongeveer 10 chauffeurs. Iedere geselecteerde chauffeur krijgt minstens één levering. OSM-data en Valhalla-tegels worden in containers voorbereid of bijgewerkt buiten een normale planningsrun. Adresgeocodering is een aparte stap: OSM-routeringsdata zet adressen niet vanzelf om naar coördinaten.
+Alle effectieve workflowstappen draaien in containers, inclusief de PowerShell-entrypoints. Scripts in `./scripts/` zijn dunne hostlaunchers: `setup.ps1` bouwt centraal alle benodigde containerimages en kan databereiding uitvoeren; `build.ps1` herbouwt alle eigen images zonder buildcache; `start.ps1` start de langlopende services zonder build of health-wait; `stop.ps1` stopt de containers uit beide Compose-stacks; `cleanup.ps1` verwijdert de containers en stacknetwerken zonder volumes of data te wissen; de overige workflow-scripts voeren hun eenmalige workflowcontainer uit met vooraf gebouwde images. De host voert zelf geen workflow- of dataverwerkingslogica uit. Een uitzondering is `devCertificates.ps1`: de optionele installatie van een vertrouwensanker moet op de Windows- of Linux-host gebeuren. De beoogde workflow plant pakketbezorging voor ongeveer 400 adressen en een lijst van ongeveer 10 chauffeurs. Iedere geselecteerde chauffeur krijgt minstens één levering. OSM-data en Valhalla-tegels worden in containers voorbereid of bijgewerkt buiten een normale planningsrun. Adresgeocodering is een aparte stap: OSM-routeringsdata zet adressen niet vanzelf om naar coördinaten.
+
+Herbouw alle eigen images uit de runtime-, setup- en certificatenstack zonder Docker-buildcache:
+
+```powershell
+.\scripts\build.ps1
+.\scripts\start.ps1
+```
+
+`build.ps1` bouwt eerst de gedeelde PowerShell-basisimage. De build kan lang duren en vereist internettoegang. Externe images zonder eigen Dockerfile worden niet herbouwd of expliciet opgehaald. Er worden geen containers gestart of herstart en geen kaartdata, geocoderdata of certificaten gegenereerd. De nieuwe images worden pas actief na `start.ps1`; wacht eerst tot lopende taken zijn afgerond. Gebruik `.\scripts\build.ps1 -WhatIf` om de build over te slaan.
 
 ## Ontwikkelcertificaten
 
