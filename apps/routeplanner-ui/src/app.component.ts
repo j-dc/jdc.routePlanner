@@ -64,6 +64,12 @@ interface PhotonSearchResponse {
 
 type ReviewFilter = 'open' | 'all' | 'accepted' | 'unresolved';
 type AddressColumn = 'straat' | 'nr.' | 'postcode' | 'gemeente';
+type ExtraColumn = 'rit' | 'naam' | 'bellen' | 'Opmerking' | 'opmerking' | 'klas';
+type InputPhase = 'name' | 'file' | 'address' | 'extras';
+
+function emptyExtraMappings(): Record<ExtraColumn, string> {
+  return { rit: '', naam: '', bellen: '', Opmerking: '', opmerking: '', klas: '' };
+}
 
 @Component({
   selector: 'app-root',
@@ -82,19 +88,33 @@ export class AppComponent implements OnInit, OnDestroy {
     { key: 'postcode', label: 'Postcode' },
     { key: 'gemeente', label: 'Gemeente' },
   ];
-  private readonly outputHeaders = ['rit', 'naam', 'straat', 'nr.', 'postcode', 'gemeente', 'aantal', 'bellen', 'Opmerking', 'opmerking', 'klas'];
+  readonly extraColumns: { key: ExtraColumn; label: string }[] = [
+    { key: 'rit', label: 'Rit' },
+    { key: 'naam', label: 'Naam' },
+    { key: 'bellen', label: 'Bellen' },
+    { key: 'Opmerking', label: 'Opmerking (hoofdletter)' },
+    { key: 'opmerking', label: 'opmerking (kleine letter)' },
+    { key: 'klas', label: 'Klas' },
+  ];
+  private readonly outputHeaders: (AddressColumn | ExtraColumn | 'aantal')[] =
+    ['rit', 'naam', 'straat', 'nr.', 'postcode', 'gemeente', 'aantal', 'bellen', 'Opmerking', 'opmerking', 'klas'];
   private fileSelection = 0;
   private statusTimer: ReturnType<typeof setTimeout> | null = null;
+  private inputMessageTimer: ReturnType<typeof setTimeout> | null = null;
+  private autoCheckAttempted = false;
+  private retryAutoCheckAfterBusy = false;
   versions: string[] = [];
   selectedVersion = 'new';
   versionName = '';
   versionsLoading = true;
   versionError = '';
   step: 'input' | 'review' | 'routes' = 'input';
+  inputPhase: InputPhase = 'name';
   csvName = '';
   csvHeaders: string[] = [];
   csvRows: string[][] = [];
   columns: Record<AddressColumn, string> = { straat: '', 'nr.': '', postcode: '', gemeente: '' };
+  extraMappings = emptyExtraMappings();
   packageCountColumn = '';
   invalidPackageCountRecords: number[] = [];
   defaultInvalidPackageCounts = false;
@@ -155,6 +175,7 @@ export class AppComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.clearStatusTimer();
+    this.clearInputMessage();
   }
 
   versionLabel(version: string): string {
@@ -171,16 +192,18 @@ export class AppComponent implements OnInit, OnDestroy {
     this.routeAvailable = false;
     this.selectedVersion = version;
     this.versionName = '';
+    this.inputPhase = 'name';
     this.fileSelection++;
     this.csvName = '';
     this.csvHeaders = [];
     this.csvRows = [];
     this.columns = { straat: '', 'nr.': '', postcode: '', gemeente: '' };
+    this.extraMappings = emptyExtraMappings();
     this.packageCountColumn = '';
     this.invalidPackageCountRecords = [];
     this.defaultInvalidPackageCounts = false;
     this.inputError = '';
-    this.inputMessage = '';
+    this.clearInputMessage();
     this.errorMessage = '';
     this.savedMessage = '';
     this.document = null;
@@ -190,6 +213,8 @@ export class AppComponent implements OnInit, OnDestroy {
     this.checkMissing = false;
     this.checkAvailable = false;
     this.checkStatusError = '';
+    this.autoCheckAttempted = false;
+    this.retryAutoCheckAfterBusy = false;
     if (version === 'new') {
       this.step = 'input';
     } else {
@@ -219,15 +244,26 @@ export class AppComponent implements OnInit, OnDestroy {
         if (version !== this.selectedVersion) return;
         this.checkMissing = false;
         this.checkRunning = true;
+        this.retryAutoCheckAfterBusy = false;
         this.scheduleStatus(version);
       },
       error: error => {
         this.checkStarting = false;
         if (version !== this.selectedVersion) return;
         this.errorMessage = this.errorText(error, 'De adrescontrole kon niet worden gestart.');
-        if (error instanceof HttpErrorResponse && error.status === 409) this.loadCheckStatus(version, false);
+        if (error instanceof HttpErrorResponse && error.status === 409) {
+          this.retryAutoCheckAfterBusy = true;
+          this.loadCheckStatus(version, false);
+        }
       },
     });
+  }
+
+  private startMissingAddressCheck(): void {
+    if (this.step !== 'review' || this.autoCheckAttempted || !this.checkMissing || !this.checkAvailable ||
+        this.checkStarting || this.checkRunning || this.checkBusy) return;
+    this.autoCheckAttempted = true;
+    this.startAddressCheck();
   }
 
   private loadCheckStatus(version: string, initial: boolean): void {
@@ -247,6 +283,10 @@ export class AppComponent implements OnInit, OnDestroy {
           this.errorMessage = '';
           this.scheduleStatus(version);
         } else if (status.state === 'busy') {
+          if (this.retryAutoCheckAfterBusy) {
+            this.autoCheckAttempted = false;
+            this.retryAutoCheckAfterBusy = false;
+          }
           this.checkRunning = false;
           this.checkBusy = true;
           this.checkMissing = false;
@@ -257,11 +297,14 @@ export class AppComponent implements OnInit, OnDestroy {
           this.checkRunning = false;
           this.checkBusy = false;
           if (status.state === 'failed') {
+            this.autoCheckAttempted = true;
+            this.retryAutoCheckAfterBusy = false;
             this.checkMissing = true;
             this.errorMessage = 'De automatische adrescontrole is mislukt. Probeer opnieuw.';
             this.scheduleStatus(version);
           } else if (status.state === 'idle' && this.checkMissing && !initial) {
-            this.scheduleStatus(version);
+            this.startMissingAddressCheck();
+            if (!this.checkStarting) this.scheduleStatus(version);
           } else {
             this.loadReview();
           }
@@ -288,6 +331,42 @@ export class AppComponent implements OnInit, OnDestroy {
     this.statusTimer = null;
   }
 
+  private clearInputMessage(): void {
+    if (this.inputMessageTimer !== null) clearTimeout(this.inputMessageTimer);
+    this.inputMessageTimer = null;
+    this.inputMessage = '';
+  }
+
+  nextInputPhase(): void {
+    if (this.uploading) return;
+    this.inputError = '';
+    if (this.inputPhase === 'name' && !this.versionNameError && !this.versionsLoading) {
+      this.inputPhase = 'file';
+    } else if (this.inputPhase === 'file' && this.csvRows.length) {
+      this.inputPhase = 'address';
+    } else if (this.inputPhase === 'address' && this.mappingValid) {
+      const missingIndex = this.missingAddressIndex();
+      if (missingIndex >= 0) {
+        this.inputError = `CSV-record ${missingIndex + 2} mist een verplicht adresveld.`;
+        return;
+      }
+      this.inputPhase = 'extras';
+    }
+  }
+
+  previousInputPhase(): void {
+    if (this.uploading) return;
+    this.inputError = '';
+    if (this.inputPhase === 'file') {
+      this.fileSelection++;
+      this.inputPhase = 'name';
+    } else if (this.inputPhase === 'address') {
+      this.inputPhase = 'file';
+    } else if (this.inputPhase === 'extras') {
+      this.inputPhase = 'address';
+    }
+  }
+
   async selectCsv(event: Event): Promise<void> {
     const selection = ++this.fileSelection;
     const input = event.target as HTMLInputElement;
@@ -297,11 +376,12 @@ export class AppComponent implements OnInit, OnDestroy {
     this.csvHeaders = [];
     this.csvRows = [];
     this.columns = { straat: '', 'nr.': '', postcode: '', gemeente: '' };
+    this.extraMappings = emptyExtraMappings();
     this.packageCountColumn = '';
     this.invalidPackageCountRecords = [];
     this.defaultInvalidPackageCounts = false;
     this.inputError = '';
-    this.inputMessage = '';
+    this.clearInputMessage();
     if (!file) return;
     if (file.size > 10 * 1024 * 1024) {
       this.inputError = 'Het CSV-bestand mag maximaal 10 MB groot zijn.';
@@ -329,8 +409,13 @@ export class AppComponent implements OnInit, OnDestroy {
         const index = headers.findIndex(header => header.trim().toLowerCase() === column.key);
         if (index >= 0) this.columns[column.key] = String(index);
       }
+      for (const column of this.extraColumns) {
+        const index = headers.findIndex(header => header.trim() === column.key);
+        if (index >= 0) this.extraMappings[column.key] = String(index);
+      }
       const packageCountIndex = headers.findIndex(header => header.trim() === 'aantal');
       this.setPackageCountColumn(packageCountIndex < 0 ? '' : String(packageCountIndex));
+      this.inputPhase = 'address';
     } catch (error) {
       if (selection === this.fileSelection) {
         this.inputError = error instanceof Error && error.name !== 'TypeError'
@@ -367,18 +452,25 @@ export class AppComponent implements OnInit, OnDestroy {
     return /^[0-9]+$/.test(trimmed) && count >= 1 && count <= 2147483647;
   }
 
+  private missingAddressIndex(): number {
+    return this.csvRows.findIndex(row => this.addressColumns.some(column => !row[Number(this.columns[column.key])].trim()));
+  }
+
   uploadCsv(): void {
     if (this.versionNameError || !this.mappingValid || !this.csvRows.length || this.uploading ||
         (this.invalidPackageCountRecords.length > 0 && !this.defaultInvalidPackageCounts)) return;
-    const missingIndex = this.csvRows.findIndex(row => this.addressColumns.some(column => !row[Number(this.columns[column.key])].trim()));
+    const missingIndex = this.missingAddressIndex();
     if (missingIndex >= 0) {
       this.inputError = `CSV-record ${missingIndex + 2} mist een verplicht adresveld.`;
       return;
     }
     const indices = this.outputHeaders.map(header => {
-      if (header in this.columns) return Number(this.columns[header as AddressColumn]);
+      if (header === 'straat' || header === 'nr.' || header === 'postcode' || header === 'gemeente') {
+        return Number(this.columns[header]);
+      }
       if (header === 'aantal') return this.packageCountColumn === '' ? -1 : Number(this.packageCountColumn);
-      return this.csvHeaders.findIndex(source => source.trim() === header);
+      const selected = this.extraMappings[header];
+      return selected === '' ? -1 : Number(selected);
     });
     const csv = Papa.unparse({ fields: this.outputHeaders, data: this.csvRows.map(row => indices.map((index, outputIndex) => {
       const value = index < 0 ? '' : row[index];
@@ -387,7 +479,7 @@ export class AppComponent implements OnInit, OnDestroy {
       { delimiter: ';', newline: '\r\n' });
     this.uploading = true;
     this.inputError = '';
-    this.inputMessage = '';
+    this.clearInputMessage();
     this.http.post<{ id: string }>(`${this.apiUrl}/api/versions?name=${encodeURIComponent(this.versionName)}`, csv, { headers: { 'Content-Type': 'text/csv; charset=utf-8' } }).subscribe({
       next: response => {
         this.uploading = false;
@@ -395,7 +487,12 @@ export class AppComponent implements OnInit, OnDestroy {
         this.activeRecordNumber = null;
         this.versions = [response.id, ...this.versions.filter(version => version !== response.id)];
         this.selectedVersion = response.id;
-        this.inputMessage = `${this.csvRows.length} leveringen opgeslagen.`;
+        this.autoCheckAttempted = false;
+        this.retryAutoCheckAfterBusy = false;
+        const count = this.csvRows.length;
+        this.inputMessage = `${count} ${count === 1 ? 'levering' : 'leveringen'} opgeslagen.`;
+        this.inputMessageTimer = setTimeout(() => this.clearInputMessage(), 4000);
+        this.showStep('review');
       },
       error: error => {
         this.uploading = false;
@@ -423,11 +520,13 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   loadReview(): void {
+    const version = this.selectedVersion;
     this.loading = true;
     this.errorMessage = '';
     this.checkMissing = false;
-    this.http.get<ReviewDocument>(`${this.apiUrl}/api/versions/${encodeURIComponent(this.selectedVersion)}/review`).subscribe({
+    this.http.get<ReviewDocument>(`${this.apiUrl}/api/versions/${encodeURIComponent(version)}/review`).subscribe({
       next: document => {
+        if (version !== this.selectedVersion) return;
         this.document = document;
         this.loading = false;
         const firstOpen = document.records.find(record => record.decision === 'pending' || record.decision === 'unresolved');
@@ -437,10 +536,12 @@ export class AppComponent implements OnInit, OnDestroy {
         }
       },
       error: error => {
+        if (version !== this.selectedVersion) return;
         this.loading = false;
         if (error instanceof HttpErrorResponse && error.status === 404) {
           this.checkMissing = true;
-          this.scheduleStatus(this.selectedVersion);
+          this.startMissingAddressCheck();
+          if (!this.checkStarting) this.scheduleStatus(version);
         } else {
           this.errorMessage = this.errorText(error, 'Het reviewrapport kon niet worden geladen.');
         }

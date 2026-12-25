@@ -28,58 +28,227 @@ test('CSV field selection validates and optionally defaults invalid package coun
   try {
     const page = await browser.newPage();
     const uploads = [];
+    const statusRequests = [];
+    const starts = [];
+    let failNextUpload = false;
     await page.route('https://routing-api.localtest.me/**', route => {
-      const name = new URL(route.request().url()).searchParams.get('name');
-      if (route.request().method() === 'POST') uploads.push({ csv: route.request().postData(), name });
-      const body = route.request().method() === 'POST' ? { id: name } : [];
+      const request = route.request();
+      const url = new URL(request.url());
+      const name = url.searchParams.get('name');
+      if (request.method() === 'POST') {
+        if (url.pathname.endsWith('/address-check')) {
+          starts.push(url.pathname);
+          return route.fulfill({ status: 202, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: '{"state":"running"}' });
+        }
+        if (failNextUpload) {
+          failNextUpload = false;
+          return route.fulfill({ status: 500, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: '{}' });
+        }
+        uploads.push({ csv: request.postData(), name });
+        return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify({ id: name }) });
+      }
+      if (url.pathname.endsWith('/review'))
+        return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: '{}' });
+      if (url.pathname.endsWith('/address-check')) statusRequests.push(url.pathname);
+      const body = url.pathname.endsWith('/address-check') ? { state: starts.includes(url.pathname) ? 'running' : 'idle' } : [];
       return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(body) });
     });
     await page.goto('http://127.0.0.1:18090/');
+    const versionName = page.getByLabel('Naam van de planningsversie');
+    const next = page.getByRole('button', { name: 'Volgende' });
+    const previous = page.getByRole('button', { name: 'Vorige' });
+    assert.equal(await versionName.isVisible(), true);
+    assert.equal(await page.locator('#csv-file').count(), 0);
+    assert.equal(await next.isDisabled(), true);
+    await versionName.fill('../onveilig');
+    assert.equal(await next.isDisabled(), true);
+    await versionName.fill('Route middag');
+    await next.click();
+    assert.equal(await versionName.count(), 0);
+    const file = page.locator('#csv-file');
+    await file.setInputFiles({ name: 'ongeldig.csv', mimeType: 'text/csv', buffer: Buffer.from('straat;nr.;postcode;gemeente\nTeststraat;1;1000') });
+    await page.getByText('CSV-record 2 heeft een onjuist aantal kolommen.').waitFor();
+    assert.equal(await next.isDisabled(), true);
+    await file.setInputFiles({ name: 'zonder-straat.csv', mimeType: 'text/csv', buffer: Buffer.from('straat;nr.;postcode;gemeente\n;1;1000;Teststad') });
+    await page.getByRole('heading', { name: 'Adreskolommen' }).waitFor();
+    await next.click();
+    await page.getByText('CSV-record 2 mist een verplicht adresveld.').waitFor();
+    assert.equal(await page.getByRole('heading', { name: 'Extra kolommen' }).count(), 0);
+    await previous.click();
     const counts = ['', '0', '-1', '1.5', '2147483648', '\uFEFF2', '2', '2147483647', '\u00852\u0085'];
-    const csv = ['straat;nr.;postcode;gemeente;aantal;alternatief',
-      ...counts.map((count, index) => `Teststraat;${index + 1};1000;Teststad;${count};3`)].join('\n');
-    await page.locator('#csv-file').setInputFiles({ name: 'test.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    const csv = ['straat;nr.;postcode;gemeente;aantal;alternatief;aflevernaam;rit;Opmerking;opmerking',
+      ...counts.map((count, index) => `Teststraat;${index + 1};1000;Teststad;${count};3;Bewoner;A;Groot;klein`)].join('\n');
+    await file.setInputFiles({ name: 'test.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await page.getByRole('heading', { name: 'Adreskolommen' }).waitFor();
+    assert.equal(await page.getByRole('heading', { name: 'Voorbeeld' }).isVisible(), true);
+    assert.ok((await page.getByRole('heading', { name: 'Voorbeeld' }).boundingBox()).y >
+      (await page.locator('.input-actions').boundingBox()).y);
+    assert.equal(await page.locator('.preview-table tbody tr').count(), 9);
+    assert.equal(await page.locator('#package-count-column').count(), 0);
+    await page.getByLabel('Huisnummer').selectOption('0');
+    assert.equal(await next.isDisabled(), true);
+    await page.getByLabel('Huisnummer').selectOption('1');
+    await next.click();
+    await page.getByRole('heading', { name: 'Extra kolommen' }).waitFor();
     const warning = page.locator('.input-layout .error-notice');
     await warning.waitFor();
     assert.match(await warning.textContent(), /CSV-record 2.*6 levering/);
     assert.equal(await page.getByRole('button', { name: 'Invoer opslaan' }).isDisabled(), true);
     await page.locator('#package-count-column').selectOption('5');
+    await page.locator('#extra-column-naam').selectOption('6');
     assert.equal(await warning.count(), 0);
-    await page.locator('#version-name').fill('../onveilig');
-    assert.equal(await page.getByRole('button', { name: 'Invoer opslaan' }).isDisabled(), true);
-    await page.locator('#version-name').fill('Route middag');
+    await previous.click();
+    await previous.click();
+    await previous.click();
+    assert.equal(await versionName.inputValue(), 'Route middag');
+    await next.click();
+    assert.match(await page.getByText('Geselecteerd: test.csv').textContent(), /test\.csv/);
+    await next.click();
+    await next.click();
+    assert.equal(await page.locator('#package-count-column').inputValue(), '5');
+    assert.equal(await page.locator('#extra-column-naam').inputValue(), '6');
     assert.equal(await page.getByRole('button', { name: 'Invoer opslaan' }).isEnabled(), true);
+    failNextUpload = true;
     await page.getByRole('button', { name: 'Invoer opslaan' }).click();
-    await page.getByRole('heading', { name: 'Invoer opgeslagen' }).waitFor();
+    await page.getByText('Het invoerbestand kon niet worden opgeslagen.').waitFor();
+    assert.match(await page.locator('.step-button[aria-current="step"]').textContent(), /Invoer/);
+    assert.equal(await page.locator('.toast-region .success-notice').count(), 0);
+    await page.getByRole('button', { name: 'Invoer opslaan' }).click();
+    await page.locator('.step-button[aria-current="step"]').filter({ hasText: 'Geocoding' }).waitFor();
+    const toast = page.locator('.toast-region .success-notice');
+    await toast.waitFor();
+    assert.equal(await toast.textContent(), '9 leveringen opgeslagen.');
+    await page.getByText('Automatische adrescontrole loopt...').waitFor();
+    assert.ok(statusRequests.includes('/api/versions/Route%20middag/address-check'));
+    assert.deepEqual(starts, ['/api/versions/Route%20middag/address-check']);
+    await toast.waitFor({ state: 'hidden', timeout: 7000 });
     assert.equal(uploads[0].name, 'Route middag');
     assert.deepEqual(uploads[0].csv.split('\r\n').slice(1).map(row => row.split(';')[6]), Array(9).fill('3'));
+    assert.deepEqual(uploads[0].csv.split('\r\n')[1].split(';').filter((_, index) => [0, 1, 8, 9].includes(index)),
+      ['A', 'Bewoner', 'Groot', 'klein']);
     await page.locator('#version-select').selectOption('new');
-    await page.locator('#csv-file').setInputFiles({ name: 'test.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
-    await warning.waitFor();
-    await page.locator('#version-name').fill('route middag');
+    await versionName.fill('route middag');
     assert.match(await page.locator('#version-name-help + .error-notice').textContent(), /bestaat al/);
-    assert.equal(await page.getByRole('button', { name: 'Invoer opslaan' }).isDisabled(), true);
-    await page.locator('#version-name').fill('Route ochtend');
+    assert.equal(await next.isDisabled(), true);
+    await versionName.fill('Route ochtend');
+    await next.click();
+    await file.setInputFiles({ name: 'test.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await page.getByRole('heading', { name: 'Adreskolommen' }).waitFor();
+    await next.click();
+    await warning.waitFor();
     await page.locator('#package-count-column').selectOption('4');
+    await page.locator('#extra-column-Opmerking').selectOption('');
     await page.getByLabel('Ontbrekende of ongeldige aantallen vervangen door 1').check();
     assert.match(await page.locator('.input-layout .success-notice').textContent(), /6 levering.*op 1/);
     await page.getByRole('button', { name: 'Invoer opslaan' }).click();
-    await page.getByRole('heading', { name: 'Invoer opgeslagen' }).waitFor();
+    await page.locator('.step-button[aria-current="step"]').filter({ hasText: 'Geocoding' }).waitFor();
     assert.deepEqual(uploads[1].csv.split('\r\n').slice(1).map(row => row.split(';')[6]),
       ['1', '1', '1', '1', '1', '1', '2', '2147483647', '\u00852\u0085']);
+    assert.deepEqual(uploads[1].csv.split('\r\n')[1].split(';').slice(8, 10), ['', 'klein']);
 
     await page.locator('#version-select').selectOption('new');
     const missing = 'straat;nr.;postcode;gemeente\nTeststraat;1;1000;Teststad';
-    await page.locator('#csv-file').setInputFiles({ name: 'zonder-aantal.csv', mimeType: 'text/csv', buffer: Buffer.from(missing) });
+    await versionName.fill('Route avond');
+    await next.click();
+    await file.setInputFiles({ name: 'zonder-aantal.csv', mimeType: 'text/csv', buffer: Buffer.from(missing) });
+    await page.getByRole('heading', { name: 'Adreskolommen' }).waitFor();
+    await next.click();
     await warning.waitFor();
-    await page.locator('#version-name').fill('Route avond');
     assert.match(await warning.textContent(), /CSV-record 2/);
     assert.equal(await page.getByLabel('Ontbrekende of ongeldige aantallen vervangen door 1').isChecked(), false);
     assert.equal(await page.getByRole('button', { name: 'Invoer opslaan' }).isDisabled(), true);
     await page.getByLabel('Ontbrekende of ongeldige aantallen vervangen door 1').check();
     await page.getByRole('button', { name: 'Invoer opslaan' }).click();
-    await page.getByRole('heading', { name: 'Invoer opgeslagen' }).waitFor();
+    await page.locator('.step-button[aria-current="step"]').filter({ hasText: 'Geocoding' }).waitFor();
+    assert.equal(await toast.textContent(), '1 levering opgeslagen.');
     assert.equal(uploads[2].csv.split('\r\n')[1].split(';')[6], '1');
+    await page.getByText('Automatische adrescontrole loopt...').waitFor();
+    assert.deepEqual(starts, [
+      '/api/versions/Route%20middag/address-check',
+      '/api/versions/Route%20ochtend/address-check',
+      '/api/versions/Route%20avond/address-check'
+    ]);
+  } finally {
+    await browser.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('missing address checks start automatically without repeating failed or completed checks', async () => {
+  await new Promise(resolve => server.listen(18090, '127.0.0.1', resolve));
+  const browser = await chromium.launch({ executablePath: '/usr/bin/chromium-browser', args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    const starts = [];
+    const statusCounts = new Map();
+    const running = new Set();
+    await page.route('https://routing-api.localtest.me/**', route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      const headers = { 'access-control-allow-origin': '*' };
+      const reply = (status, body) => route.fulfill({ status, headers, contentType: 'application/json', body: JSON.stringify(body) });
+      if (path === '/api/versions') return reply(200, ['Retry', 'Existing', 'Busy', 'Conflict', 'Unavailable', 'Failed']);
+      const version = path.split('/')[3];
+      if (path.endsWith('/review')) {
+        if (version === 'Existing')
+          return reply(200, { totalRecords: 0, pendingCount: 0, acceptedCount: 0, unresolvedCount: 0, readyForNextStep: false, records: [] });
+        return reply(404, {});
+      }
+      if (path.endsWith('/address-check') && request.method() === 'POST') {
+        starts.push(version);
+        if (version === 'Retry' && starts.filter(item => item === version).length === 1)
+          return reply(503, { detail: 'Geocoder niet beschikbaar.' });
+        if (version === 'Conflict' && starts.filter(item => item === version).length === 1)
+          return reply(409, { detail: 'Er loopt al een adrescontrole.' });
+        running.add(version);
+        return reply(202, { state: 'running' });
+      }
+      if (path.endsWith('/address-check')) {
+        const count = (statusCounts.get(version) ?? 0) + 1;
+        statusCounts.set(version, count);
+        if (version === 'Unavailable' && count === 1) return reply(503, {});
+        const state = running.has(version) ? 'running'
+          : (version === 'Busy' && count === 1) || (version === 'Conflict' && count === 2) ? 'busy'
+          : version === 'Failed' ? 'failed' : 'idle';
+        return reply(200, { state });
+      }
+      return reply(404, {});
+    });
+
+    await page.goto('http://127.0.0.1:18090/');
+    const select = page.locator('#version-select');
+    await select.selectOption('Retry');
+    await page.getByText('Geocoder niet beschikbaar.').waitFor();
+    await page.waitForTimeout(2300);
+    assert.equal(starts.filter(version => version === 'Retry').length, 1);
+    await page.getByRole('button', { name: 'Voer nu uit...' }).click();
+    await page.getByText('Automatische adrescontrole loopt...').waitFor();
+    assert.equal(starts.filter(version => version === 'Retry').length, 2);
+
+    await select.selectOption('Existing');
+    await page.getByLabel('Samenvatting').waitFor();
+    assert.equal(starts.filter(version => version === 'Existing').length, 0);
+
+    await select.selectOption('Busy');
+    await page.getByText('Er loopt een adrescontrole voor een andere versie.').waitFor();
+    await page.getByText('Automatische adrescontrole loopt...').waitFor({ timeout: 10000 });
+    assert.equal(starts.filter(version => version === 'Busy').length, 1);
+
+    await select.selectOption('Conflict');
+    await page.getByText('Er loopt een adrescontrole voor een andere versie.').waitFor();
+    await page.getByText('Automatische adrescontrole loopt...').waitFor({ timeout: 10000 });
+    assert.equal(starts.filter(version => version === 'Conflict').length, 2);
+
+    await select.selectOption('Unavailable');
+    await page.getByText('De status van de adrescontrole is niet beschikbaar.').waitFor();
+    await page.getByText('Automatische adrescontrole loopt...').waitFor({ timeout: 10000 });
+    assert.equal(starts.filter(version => version === 'Unavailable').length, 1);
+
+    await select.selectOption('Failed');
+    await page.getByText('De automatische adrescontrole is mislukt. Probeer opnieuw.').waitFor();
+    await page.waitForTimeout(2300);
+    assert.equal(starts.filter(version => version === 'Failed').length, 0);
+    assert.equal(await page.getByRole('button', { name: 'Voer nu uit...' }).isEnabled(), true);
   } finally {
     await browser.close();
     await new Promise(resolve => server.close(resolve));

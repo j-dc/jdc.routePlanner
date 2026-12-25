@@ -36,6 +36,7 @@ h1 { margin-bottom: 0; font-size: 21px; line-height: 1.15; }
 .input-heading, .input-section-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
 .input-heading h2 { margin: 0; font-size: 19px; }
 .input-heading > span, .input-section-heading > span { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.input-progress { margin: 18px 0 0; color: var(--muted); font-size: 12px; font-weight: 700; }
 .file-field { display: grid; gap: 8px; max-width: 580px; margin: 24px 0; }
 .file-field label, .column-mapping label { font-size: 12px; font-weight: 750; }
 .file-field input { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 5px; background: #f7f9f7; font-size: 13px; }
@@ -55,9 +56,12 @@ h1 { margin-bottom: 0; font-size: 21px; line-height: 1.15; }
 .preview-table th:first-child { min-width: 45px; color: var(--muted); }
 .preview-table thead th { background: #f4f7f4; font-weight: 750; }
 .preview-table tbody tr:last-child > * { border-bottom: 0; }
-.input-actions { display: flex; justify-content: flex-end; margin-top: 18px; }
+.input-actions { display: flex; gap: 10px; margin-top: 18px; }
 .input-actions button { min-height: 40px; padding: 0 15px; border-radius: 5px; font-size: 13px; font-weight: 750; }
 .input-actions button:disabled { cursor: not-allowed; opacity: 0.55; }
+.input-actions .accept-button { margin-left: auto; }
+.back-button { border: 1px solid var(--line); background: white; color: var(--ink); }
+.back-button:hover:not(:disabled) { background: #f3f5f3; }
 .summary { display: grid; grid-template-columns: repeat(4, minmax(100px, 1fr)) minmax(260px, 1.7fr); gap: 0; align-items: center; margin: 20px 0; padding: 15px 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .summary-item { display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--line); }
 .summary-value { font-size: 22px; line-height: 1.2; font-weight: 750; font-variant-numeric: tabular-nums; }
@@ -70,6 +74,8 @@ h1 { margin-bottom: 0; font-size: 21px; line-height: 1.15; }
 .notice { margin: 0 0 14px; padding: 11px 14px; border-radius: 6px; font-size: 13px; }
 .error-notice { color: #762820; background: var(--red-pale); border: 1px solid #ecc4bf; }
 .success-notice { color: #174b39; background: var(--mint); border: 1px solid #bfdcca; }
+.toast-region { position: fixed; top: 16px; right: 16px; z-index: 1000; max-width: calc(100vw - 32px); pointer-events: none; }
+.toast-region .notice { margin: 0; box-shadow: 0 4px 16px #0002; }
 .loading-state { padding: 64px 20px; text-align: center; color: var(--muted); }
 .review-layout { display: grid; grid-template-columns: minmax(310px, 0.85fr) minmax(480px, 1.5fr); min-height: 610px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
 .record-panel { min-width: 0; border-right: 1px solid var(--line); }

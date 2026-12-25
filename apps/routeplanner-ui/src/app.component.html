@@ -13,6 +13,10 @@
     </div>
   </header>
 
+  <div class="toast-region" role="status" aria-live="polite">
+    <div class="notice success-notice" *ngIf="inputMessage">{{ inputMessage }}</div>
+  </div>
+
   <div class="version-bar">
     <label for="version-select">Planningsversie</label>
     <select id="version-select" [ngModel]="selectedVersion" (ngModelChange)="selectVersion($event)" [disabled]="versionsLoading || uploading || loading || saving || searching || checkStarting">
@@ -51,20 +55,22 @@
       <div><p class="eyebrow">Stap 1</p><h2 id="input-title">Leveringen invoeren</h2></div>
       <span *ngIf="csvRows.length">{{ csvRows.length }} leveringen</span>
     </div>
-    <div class="file-field">
+    <p class="input-progress" aria-live="polite">
+      {{ inputPhase === 'name' ? '1 van 4 · Versienaam' : inputPhase === 'file' ? '2 van 4 · Bestand' : inputPhase === 'address' ? '3 van 4 · Adreskolommen' : '4 van 4 · Extra kolommen' }}
+    </p>
+    <div class="file-field" *ngIf="inputPhase === 'name'">
       <label for="version-name">Naam van de planningsversie</label>
       <input id="version-name" type="text" [(ngModel)]="versionName" maxlength="64" [disabled]="uploading" aria-describedby="version-name-help">
       <p id="version-name-help">Gebruik letters zonder accenten, cijfers, spaties, koppeltekens en underscores.</p>
       <p class="notice error-notice" *ngIf="versionName && versionNameError" role="alert">{{ versionNameError }}</p>
     </div>
-    <div class="file-field">
+    <div class="file-field" *ngIf="inputPhase === 'file'">
       <label for="csv-file">CSV-bestand</label>
       <input id="csv-file" type="file" accept=".csv,text/csv" (change)="selectCsv($event)" [disabled]="uploading || versionsLoading">
       <p>UTF-8, met een kopregel. Het oorspronkelijke bestand blijft in je browser.</p>
+      <p *ngIf="csvName">Geselecteerd: {{ csvName }}</p>
     </div>
-    <div class="notice error-notice" *ngIf="inputError" role="alert">{{ inputError }}</div>
-    <div class="notice success-notice" *ngIf="inputMessage" role="status">{{ inputMessage }}</div>
-    <ng-container *ngIf="csvHeaders.length">
+    <ng-container *ngIf="inputPhase === 'address'">
       <div class="input-section-heading"><h3>Adreskolommen</h3><span>{{ csvName }}</span></div>
       <div class="column-mapping">
         <label *ngFor="let column of addressColumns">{{ column.label }}
@@ -74,8 +80,10 @@
           </select>
         </label>
       </div>
-      <p class="mapping-note">Kies vier verschillende kolommen. Andere kolommen met een herkende naam blijven behouden; overige kolommen worden niet overgenomen.</p>
-      <div class="input-section-heading"><h3>Aantal pakketten</h3></div>
+      <p class="mapping-note">Kies vier verschillende kolommen voor het adres.</p>
+    </ng-container>
+    <ng-container *ngIf="inputPhase === 'extras'">
+      <div class="input-section-heading"><h3>Extra kolommen</h3><span>{{ csvName }}</span></div>
       <div class="column-mapping">
         <label for="package-count-column">Kolom met aantal pakketten
           <select id="package-count-column" [ngModel]="packageCountColumn" (ngModelChange)="setPackageCountColumn($event)" [disabled]="uploading">
@@ -83,7 +91,14 @@
             <option *ngFor="let header of csvHeaders; let index = index" [value]="index">{{ header || 'Naamloze kolom' }} ({{ index + 1 }})</option>
           </select>
         </label>
+        <label *ngFor="let column of extraColumns" [for]="'extra-column-' + column.key">{{ column.label }}
+          <select [id]="'extra-column-' + column.key" [(ngModel)]="extraMappings[column.key]" [disabled]="uploading">
+            <option value="">Geen kolom</option>
+            <option *ngFor="let header of csvHeaders; let index = index" [value]="index">{{ header || 'Naamloze kolom' }} ({{ index + 1 }})</option>
+          </select>
+        </label>
       </div>
+      <p class="mapping-note">Herkende kolommen zijn vooraf geselecteerd. Niet-geselecteerde extra kolommen blijven leeg.</p>
       <label class="package-count-default">
         <input type="checkbox" [(ngModel)]="defaultInvalidPackageCounts" [disabled]="uploading">
         Ontbrekende of ongeldige aantallen vervangen door 1
@@ -95,6 +110,16 @@
       <div class="notice success-notice" *ngIf="invalidPackageCountRecords.length && defaultInvalidPackageCounts" role="status">
         Voor {{ invalidPackageCountRecords.length }} levering(en) wordt het aantal op 1 gezet. Geldige aantallen blijven behouden.
       </div>
+    </ng-container>
+    <div class="notice error-notice" *ngIf="inputError" role="alert">{{ inputError }}</div>
+    <div class="input-actions">
+      <button class="back-button" type="button" *ngIf="inputPhase !== 'name'" (click)="previousInputPhase()" [disabled]="uploading">Vorige</button>
+      <button class="accept-button" type="button" *ngIf="inputPhase !== 'extras'" (click)="nextInputPhase()"
+        [disabled]="uploading || (inputPhase === 'name' && (!!versionNameError || versionsLoading)) || (inputPhase === 'file' && !csvRows.length) || (inputPhase === 'address' && !mappingValid)">Volgende</button>
+      <button class="accept-button" type="button" *ngIf="inputPhase === 'extras'" (click)="uploadCsv()"
+        [disabled]="!!versionNameError || !mappingValid || uploading || (invalidPackageCountRecords.length > 0 && !defaultInvalidPackageCounts)">{{ uploading ? 'Opslaan…' : 'Invoer opslaan' }}</button>
+    </div>
+    <ng-container *ngIf="csvHeaders.length && (inputPhase === 'address' || inputPhase === 'extras')">
       <div class="input-section-heading preview-heading"><h3>Voorbeeld</h3><span>Eerste {{ csvRows.length < 10 ? csvRows.length : 10 }} leveringen</span></div>
       <div class="preview-scroll">
         <table class="preview-table">
@@ -102,14 +127,12 @@
           <tbody><tr *ngFor="let row of csvRows.slice(0, 10); let index = index"><th scope="row">{{ index + 2 }}</th><td *ngFor="let value of row">{{ value }}</td></tr></tbody>
         </table>
       </div>
-      <div class="input-actions"><button class="accept-button" type="button" (click)="uploadCsv()" [disabled]="!!versionNameError || !mappingValid || uploading || (invalidPackageCountRecords.length > 0 && !defaultInvalidPackageCounts)">{{ uploading ? 'Opslaan…' : 'Invoer opslaan' }}</button></div>
     </ng-container>
   </section>
 
   <section class="input-layout" *ngIf="step === 'input' && selectedVersion !== 'new'" aria-labelledby="saved-input-title">
     <div class="input-heading"><div><p class="eyebrow">Stap 1</p><h2 id="saved-input-title">Invoer opgeslagen</h2></div></div>
     <p class="version-summary">{{ versionLabel(selectedVersion) }}</p>
-    <div class="notice success-notice" *ngIf="inputMessage" role="status">{{ inputMessage }}</div>
     <button class="accept-button next-step-button" type="button" (click)="showStep('review')">Naar geocoding</button>
   </section>
 
@@ -134,7 +157,8 @@
 
   <section class="check-state" *ngIf="checkRunning" role="status">Automatische adrescontrole loopt...</section>
   <section class="check-state" *ngIf="checkBusy" role="status">Er loopt een adrescontrole voor een andere versie.</section>
-  <section class="check-state" *ngIf="checkMissing && !checkRunning && !checkBusy">
+  <section class="check-state" *ngIf="checkStarting" role="status">Automatische adrescontrole wordt gestart...</section>
+  <section class="check-state" *ngIf="checkMissing && !checkStarting && !checkRunning && !checkBusy">
     <p>Er is nog geen adrescontrole voor deze versie uitgevoerd.</p>
     <button class="accept-button next-step-button" type="button" (click)="startAddressCheck()" [disabled]="checkStarting || !checkAvailable">{{ checkStarting ? 'Starten…' : 'Voer nu uit...' }}</button>
   </section>
