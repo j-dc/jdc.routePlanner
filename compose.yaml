@@ -49,6 +49,7 @@ services:
       CHECK_ADDRESSES_INPUT: /private/input/ritten.csv
       CHECK_ADDRESSES_REPORT: /private/output/address-check.json
       CHECK_ADDRESSES_VERSION_FILE: /jobs/version
+      CHECK_ADDRESSES_JOB_FILE: /jobs/geometry-request.json
       GEOCODER_BASE_URL: http://photon:2322/api/
       HOME: /tmp
       POWERSHELL_TELEMETRY_OPTOUT: "1"

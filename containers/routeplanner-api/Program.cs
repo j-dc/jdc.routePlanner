@@ -635,9 +635,28 @@ app.MapGet("/api/versions/{version}/address-check", async (string version, HttpC
         using var response = await client.GetAsync(new Uri(new Uri(brokerUrl), $"status/{Uri.EscapeDataString(version)}"), cancellationToken);
         if (!response.IsSuccessStatusCode) return Results.Problem("De adrescontrole is momenteel niet beschikbaar.", statusCode: 503);
         var status = await response.Content.ReadFromJsonAsync<AddressCheckStatus>(cancellationToken);
-        return status is null ? Results.Problem("De status van de adrescontrole is ongeldig.", statusCode: 502) : Results.Ok(status);
+        if (status is null) return Results.Problem("De status van de adrescontrole is ongeldig.", statusCode: 502);
+        if (status.State == "running" && status.Phase == "geocoding" && status.RunId is not null)
+        {
+            var progressPath = GetVersionFilePath(version, "address-check-progress.json");
+            if (File.Exists(progressPath))
+            {
+                await using var stream = File.OpenRead(progressPath);
+                var progress = await JsonSerializer.DeserializeAsync<AddressCheckProgress>(stream, new JsonSerializerOptions(JsonSerializerDefaults.Web), cancellationToken);
+                if (progress is null || string.IsNullOrEmpty(progress.RunId))
+                    return Results.Problem("De voortgang van de adrescontrole is ongeldig.", statusCode: 503);
+                if (progress.RunId == status.RunId)
+                {
+                    if (progress.Completed is null || progress.Total is null || progress.Completed < 0 ||
+                        progress.Total < 0 || progress.Completed > progress.Total)
+                        return Results.Problem("De voortgang van de adrescontrole is ongeldig.", statusCode: 503);
+                    status = status with { Completed = progress.Completed, Total = progress.Total };
+                }
+            }
+        }
+        return Results.Ok(status);
     }
-    catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException)
+    catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException or IOException or UnauthorizedAccessException)
     {
         return Results.Problem("De status van de adrescontrole is niet beschikbaar.", statusCode: 503);
     }

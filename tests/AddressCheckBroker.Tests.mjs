@@ -88,7 +88,12 @@ test('only the configured service can start and duplicate starts are rejected', 
   assert.equal((await (await fetch(broker(`/status/${version}`))).json()).state, 'idle');
   assert.equal((await fetch(broker(`/start/${version}`), { method: 'POST' })).status, 202);
   assert.equal(await readFile('/jobs/version', 'utf8'), version);
-  assert.equal((await (await fetch(broker(`/status/${version}`))).json()).state, 'running');
+  const request = JSON.parse(await readFile('/jobs/geometry-request.json', 'utf8'));
+  assert.match(request.RunId, /^[0-9a-f]{32}$/);
+  const running = await (await fetch(broker(`/status/${version}`))).json();
+  assert.equal(running.state, 'running');
+  assert.equal(running.phase, 'geocoding');
+  assert.equal(running.runId, request.RunId);
   assert.equal((await (await fetch(broker(`/status/${otherVersion}`))).json()).state, 'busy');
   assert.equal((await fetch(broker(`/start/${otherVersion}`), { method: 'POST' })).status, 409);
   assert.equal(starts, 1);
@@ -98,7 +103,10 @@ test('only the configured service can start and duplicate starts are rejected', 
 test('geometry starts after geocoding and completion waits for it', async () => {
   state = 'exited';
   exitCode = 2;
-  assert.equal((await (await fetch(broker(`/status/${version}`))).json()).state, 'running');
+  const extracting = await (await fetch(broker(`/status/${version}`))).json();
+  assert.equal(extracting.state, 'running');
+  assert.equal(extracting.phase, 'geometry');
+  assert.equal(extracting.runId, null);
   const deadline = Date.now() + 5000;
   while (geometryStarts === 0 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal(geometryStarts, 1);

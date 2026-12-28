@@ -13,13 +13,29 @@ $expectedHeaders = [string[]]@(
     'aantal', 'bellen', 'Opmerking', 'opmerking', 'klas'
 )
 $parser = $null
+$runId = $null
+
+function Write-CheckProgress {
+    param([string]$Path, [string]$RunId, [int]$Completed, [int]$Total)
+    if ([string]::IsNullOrEmpty($RunId)) { return }
+    $temporaryPath = "$Path.$([guid]::NewGuid().ToString('N')).tmp"
+    try {
+        $json = [ordered]@{ RunId = $RunId; Completed = $Completed; Total = $Total } | ConvertTo-Json -Compress
+        [System.IO.File]::WriteAllText($temporaryPath, $json, [System.Text.UTF8Encoding]::new($false))
+        [System.IO.File]::Move($temporaryPath, $Path, $true)
+    }
+    finally {
+        if ([System.IO.File]::Exists($temporaryPath)) { [System.IO.File]::Delete($temporaryPath) }
+    }
+}
 
 try {
     Import-Module (Join-Path $PSScriptRoot 'VersionName.psm1') -Force
     if ([string]::IsNullOrWhiteSpace($inputPath) -or [string]::IsNullOrWhiteSpace($reportPath)) {
         throw 'Input and report paths must be configured.'
     }
-    if ([string]::IsNullOrEmpty($version) -and -not [string]::IsNullOrWhiteSpace($env:CHECK_ADDRESSES_VERSION_FILE)) {
+    $brokerJob = [string]::IsNullOrEmpty($version) -and -not [string]::IsNullOrWhiteSpace($env:CHECK_ADDRESSES_VERSION_FILE)
+    if ($brokerJob) {
         $version = [System.IO.File]::ReadAllText($env:CHECK_ADDRESSES_VERSION_FILE).Trim()
         if ([string]::IsNullOrWhiteSpace($version)) {
             throw 'The address-check version file is empty.'
@@ -30,6 +46,13 @@ try {
     }
     if (-not (Test-VersionName $version)) {
         throw 'The input version name is invalid.'
+    }
+    if ($brokerJob -and -not [string]::IsNullOrWhiteSpace($env:CHECK_ADDRESSES_JOB_FILE)) {
+        $job = [System.IO.File]::ReadAllText($env:CHECK_ADDRESSES_JOB_FILE) | ConvertFrom-Json
+        if ($job.Version -cne $version -or $job.RunId -cnotmatch '^[0-9a-f]{32}$') {
+            throw 'The address-check job is invalid.'
+        }
+        $runId = $job.RunId
     }
     if ($version -cne 'legacy') {
         $inputPath = Join-Path ([System.IO.Path]::GetDirectoryName($inputPath)) "ritten-$version.csv"
@@ -72,13 +95,25 @@ try {
         }
     }
 
+    $rows = [System.Collections.Generic.List[object]]::new()
+    while (-not $parser.EndOfData) {
+        $rows.Add($parser.ReadFields())
+    }
+    $parser.Close()
+    $parser = $null
+    $progressPath = Join-Path $reportDirectory 'address-check-progress.json'
+    if ($runId) { [void][System.IO.Directory]::CreateDirectory($reportDirectory) }
+    Write-CheckProgress -Path $progressPath -RunId $runId -Completed 0 -Total $rows.Count
+
     $results = [System.Collections.Generic.List[object]]::new()
     $addressCache = @{}
     $csvRecordNumber = 1
     $consecutiveTransientFailures = 0
     $geocoderCircuitOpen = $false
-    while (-not $parser.EndOfData) {
-        $fields = $parser.ReadFields()
+    foreach ($fields in $rows) {
+        if ($results.Count -gt 0) {
+            Write-CheckProgress -Path $progressPath -RunId $runId -Completed $results.Count -Total $rows.Count
+        }
         $csvRecordNumber++
 
         $result = [ordered]@{
@@ -155,8 +190,7 @@ try {
         $results.Add([pscustomobject]$result)
     }
 
-    $parser.Close()
-    $parser = $null
+    Write-CheckProgress -Path $progressPath -RunId $runId -Completed $results.Count -Total $rows.Count
 
     $validCount = @($results | Where-Object Status -eq 'valid').Count
     $geocoderErrorCount = @($results | Where-Object Status -eq 'geocoder_error').Count

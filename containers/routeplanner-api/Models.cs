@@ -1,7 +1,9 @@
 namespace RoutePlanner.Api;
 
 /// <summary>Current state of the automatic address check.</summary>
-public sealed record AddressCheckStatus(string State);
+public sealed record AddressCheckStatus(string State, string? Phase = null, string? RunId = null, int? Completed = null, int? Total = null);
+
+public sealed record AddressCheckProgress(string? RunId, int? Completed, int? Total);
 
 /// <summary>Validated snapshot for a capacity-constrained route calculation.</summary>
 public sealed record RouteCalculationInput(

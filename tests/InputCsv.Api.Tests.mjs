@@ -10,6 +10,8 @@ const csv = `${header}\r\n1;Test;"Straat; deel";12;8500;Teststad;1;ja;Eerste not
 let firstVersion;
 let secondVersion;
 let brokerState = 'idle';
+let brokerPhase = null;
+let brokerRunId = null;
 let photonReady = true;
 let startCount = 0;
 let geometryState = 'idle';
@@ -105,7 +107,7 @@ const services = createServer(async (request, response) => {
     response.writeHead(202);
     return response.end(JSON.stringify({ state: routeMapState }));
   }
-  if (request.url.startsWith('/status/')) return response.end(JSON.stringify({ state: brokerState }));
+  if (request.url.startsWith('/status/')) return response.end(JSON.stringify({ state: brokerState, phase: brokerPhase, runId: brokerRunId }));
   if (request.url.startsWith('/start/')) {
     if (brokerState === 'running') {
       response.writeHead(409);
@@ -487,6 +489,34 @@ test('address check requires a valid version and origin and checks service readi
   assert.equal((await (await fetch(checkUrl)).json()).state, 'running');
   assert.equal((await fetch(checkUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 409);
   assert.equal(startCount, 1);
+});
+
+test('address-check progress belongs to the active run and only the geocoding phase', async () => {
+  const url = `${baseUrl}/api/versions/${firstVersion}/address-check`;
+  const progressName = 'address-check-progress.json';
+  brokerState = 'running';
+  brokerPhase = 'geocoding';
+  brokerRunId = 'new-run';
+  let status = await (await fetch(url)).json();
+  assert.equal(status.completed, null);
+  await writeVersionFile(firstVersion, progressName, JSON.stringify({ RunId: 'old-run', Completed: 4, Total: 4 }));
+  status = await (await fetch(url)).json();
+  assert.equal(status.completed, null);
+  await writeVersionFile(firstVersion, progressName, JSON.stringify({ RunId: 'new-run', Completed: 2, Total: 4 }));
+  status = await (await fetch(url)).json();
+  assert.equal(status.completed, 2);
+  assert.equal(status.total, 4);
+  assert.equal((await (await fetch(`${baseUrl}/api/versions/${secondVersion}/address-check`)).json()).completed, null);
+  brokerPhase = 'geometry';
+  assert.equal((await (await fetch(url)).json()).completed, null);
+  brokerPhase = 'geocoding';
+  for (const invalid of ['{', 'null', '{}', JSON.stringify({ RunId: 'new-run', Completed: 5, Total: 4 })]) {
+    await writeVersionFile(firstVersion, progressName, invalid);
+    assert.equal((await fetch(url)).status, 503);
+  }
+  brokerState = 'idle';
+  brokerPhase = null;
+  brokerRunId = null;
 });
 
 test('geometry refresh validates version and origin and reports its status', async () => {

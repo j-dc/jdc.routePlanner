@@ -37,7 +37,11 @@ public static class AddressCheckBroker
                 var selectedVersion = File.Exists(JobFile) ? await File.ReadAllTextAsync(JobFile, cancellationToken) : "";
                 var state = await GetStateAsync(container, geometry, selectedVersion, cancellationToken);
                 if (selectedVersion != version) return Results.Ok(new { state = state == "running" ? "busy" : "idle" });
-                return Results.Ok(new { state });
+                if (state != "running") return Results.Ok(new { state });
+                var request = await ReadGeometryRequestAsync(cancellationToken);
+                var runId = container.Running && request?.Version == version && request.PreviousCheckStartedAt != container.StartedAt
+                    ? request.RunId : null;
+                return Results.Ok(new { state, phase = container.Running ? "geocoding" : "geometry", runId });
             }
             catch (Exception exception) when (exception is HttpRequestException or IOException or JsonException or InvalidDataException or SocketException or UnauthorizedAccessException or TaskCanceledException)
             {
@@ -70,7 +74,7 @@ public static class AddressCheckBroker
                 {
                     if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
                 }
-                await WriteAtomicallyAsync(GeometryRequestFile, new GeometryRequest(version, container.StartedAt), cancellationToken);
+                await WriteAtomicallyAsync(GeometryRequestFile, new GeometryRequest(version, container.StartedAt, Guid.NewGuid().ToString("N")), cancellationToken);
                 using var response = await docker.PostAsync($"/containers/{container.Id}/start", null, cancellationToken);
                 response.EnsureSuccessStatusCode();
                 return Results.Accepted(value: new { state = "running" });
@@ -332,7 +336,7 @@ public static class AddressCheckBroker
 
     private sealed record ContainerState(string Id, bool Running, bool Started, int ExitCode, string StartedAt);
     private sealed record GeometryJob(string Version, string CheckStartedAt, string PreviousGeometryStartedAt, string? Result = null);
-    private sealed record GeometryRequest(string Version, string PreviousCheckStartedAt);
+    private sealed record GeometryRequest(string Version, string PreviousCheckStartedAt, string? RunId = null);
     private sealed record GeometryRefresh(string Version, string PreviousGeometryStartedAt);
     private sealed record RouteMapJob(string Version, string PreviousStartedAt);
 }

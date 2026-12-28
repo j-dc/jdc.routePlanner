@@ -63,6 +63,13 @@ interface PhotonSearchResponse {
   candidateIds: string[];
 }
 
+interface AddressCheckStatus {
+  state: string;
+  phase?: string | null;
+  completed?: number | null;
+  total?: number | null;
+}
+
 type ReviewFilter = 'open' | 'all' | 'accepted' | 'unresolved';
 type AddressColumn = 'straat' | 'nr.' | 'postcode' | 'gemeente';
 type ExtraColumn = 'rit' | 'naam' | 'bellen' | 'Opmerking' | 'opmerking' | 'klas';
@@ -148,6 +155,8 @@ export class AppComponent implements OnInit, OnDestroy {
   errorMessage = '';
   savedMessage = '';
   checkRunning = false;
+  checkPhase: string | null = null;
+  checkProgress: { completed: number; total: number } | null = null;
   checkBusy = false;
   checkStarting = false;
   checkMissing = false;
@@ -203,6 +212,8 @@ export class AppComponent implements OnInit, OnDestroy {
     this.activeRecordNumber = null;
     this.manualSearchResults.clear();
     this.checkRunning = false;
+    this.checkPhase = null;
+    this.checkProgress = null;
     this.checkBusy = false;
     this.checkMissing = false;
     this.checkAvailable = false;
@@ -241,6 +252,8 @@ export class AppComponent implements OnInit, OnDestroy {
         if (version !== this.selectedVersion) return;
         this.checkMissing = false;
         this.checkRunning = true;
+        this.checkPhase = null;
+        this.checkProgress = null;
         this.retryAutoCheckAfterBusy = false;
         this.scheduleStatus(version);
       },
@@ -266,7 +279,7 @@ export class AppComponent implements OnInit, OnDestroy {
   private loadCheckStatus(version: string, initial: boolean): void {
     this.clearStatusTimer();
     if (initial) this.loading = true;
-    this.http.get<{ state: string }>(`${this.apiUrl}/api/versions/${encodeURIComponent(version)}/address-check`).subscribe({
+    this.http.get<AddressCheckStatus>(`${this.apiUrl}/api/versions/${encodeURIComponent(version)}/address-check`).subscribe({
       next: status => {
         if (version !== this.selectedVersion) return;
         this.loading = false;
@@ -274,12 +287,25 @@ export class AppComponent implements OnInit, OnDestroy {
         this.checkStatusError = '';
         if (status.state === 'running') {
           this.checkRunning = true;
+          this.checkPhase = status.phase ?? null;
+          this.checkProgress = null;
+          if (status.phase === 'geocoding' && (status.completed != null || status.total != null)) {
+            if (typeof status.completed === 'number' && typeof status.total === 'number' &&
+                Number.isSafeInteger(status.completed) && Number.isSafeInteger(status.total) &&
+                status.completed >= 0 && status.total >= status.completed) {
+              this.checkProgress = { completed: status.completed, total: status.total };
+            } else {
+              this.checkStatusError = 'De voortgang van de adrescontrole is ongeldig.';
+            }
+          }
           this.checkBusy = false;
           this.checkMissing = false;
           this.document = null;
           this.errorMessage = '';
           this.scheduleStatus(version);
         } else if (status.state === 'busy') {
+          this.checkPhase = null;
+          this.checkProgress = null;
           if (this.retryAutoCheckAfterBusy) {
             this.autoCheckAttempted = false;
             this.retryAutoCheckAfterBusy = false;
@@ -291,6 +317,8 @@ export class AppComponent implements OnInit, OnDestroy {
           this.errorMessage = '';
           this.scheduleStatus(version);
         } else {
+          this.checkPhase = null;
+          this.checkProgress = null;
           this.checkRunning = false;
           this.checkBusy = false;
           if (status.state === 'failed') {
@@ -310,6 +338,8 @@ export class AppComponent implements OnInit, OnDestroy {
       error: error => {
         if (version !== this.selectedVersion) return;
         this.loading = false;
+        this.checkPhase = null;
+        this.checkProgress = null;
         this.checkAvailable = false;
         this.checkStatusError = this.errorText(error, 'De status van de adrescontrole is niet beschikbaar.');
         if (this.checkRunning || this.checkBusy || this.checkMissing) this.scheduleStatus(version);

@@ -155,7 +155,16 @@
   <div class="notice error-notice" *ngIf="errorMessage" role="alert">{{ errorMessage }}</div>
   <div class="notice error-notice" *ngIf="checkStatusError" role="alert">{{ checkStatusError }}</div>
 
-  <section class="check-state" *ngIf="checkRunning" role="status">Automatische adrescontrole loopt...</section>
+  <section class="check-state" *ngIf="checkRunning" role="status">
+    <span *ngIf="checkPhase === 'geometry'; else addressCheckProgress">Adrescontrole voltooid. Lokale geometrie wordt verwerkt...</span>
+    <ng-template #addressCheckProgress>
+      <span>Automatische adrescontrole loopt...</span>
+      <div *ngIf="checkProgress as progress">
+        {{ progress.completed }}/{{ progress.total }} adressen gecontroleerd
+        <progress *ngIf="progress.total > 0" [value]="progress.completed" [max]="progress.total" aria-label="Voortgang adrescontrole"></progress>
+      </div>
+    </ng-template>
+  </section>
   <section class="check-state" *ngIf="checkBusy" role="status">Er loopt een adrescontrole voor een andere versie.</section>
   <section class="check-state" *ngIf="checkStarting" role="status">Automatische adrescontrole wordt gestart...</section>
   <section class="check-state" *ngIf="checkMissing && !checkStarting && !checkRunning && !checkBusy">

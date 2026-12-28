@@ -5,7 +5,7 @@ param()
 $ErrorActionPreference = 'Stop'
 $paths = switch ($env:TEST_PESTER_SUITE) {
     'PowerShell' {
-        @('/workspace/tests/Build.Tests.ps1', '/workspace/tests/CheckAddresses.Geocoding.Tests.ps1',
+        @('/workspace/tests/Build.Tests.ps1', '/workspace/tests/CheckAddresses.Geocoding.Tests.ps1', '/workspace/tests/CheckAddresses.Progress.Tests.ps1',
           '/workspace/tests/DevCertificates.Tests.ps1', '/workspace/tests/Photon.Setup.Tests.ps1',
           '/workspace/tests/RunTests.Tests.ps1')
     }

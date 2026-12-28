@@ -31,6 +31,7 @@ test('CSV field selection validates and optionally defaults invalid package coun
     const statusRequests = [];
     const starts = [];
     let failNextUpload = false;
+    let checkStatus = null;
     await page.route('https://routing-api.localtest.me/**', route => {
       const request = route.request();
       const url = new URL(request.url());
@@ -50,7 +51,7 @@ test('CSV field selection validates and optionally defaults invalid package coun
       if (url.pathname.endsWith('/review'))
         return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: '{}' });
       if (url.pathname.endsWith('/address-check')) statusRequests.push(url.pathname);
-      const body = url.pathname.endsWith('/address-check') ? { state: starts.includes(url.pathname) ? 'running' : 'idle' } : [];
+      const body = url.pathname.endsWith('/address-check') ? (checkStatus ?? { state: starts.includes(url.pathname) ? 'running' : 'idle' }) : [];
       return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(body) });
     });
     await page.goto('http://127.0.0.1:18090/');
@@ -123,12 +124,23 @@ test('CSV field selection validates and optionally defaults invalid package coun
     await page.getByText('Automatische adrescontrole loopt...').waitFor();
     assert.ok(statusRequests.includes('/api/versions/Route%20middag/address-check'));
     assert.deepEqual(starts, ['/api/versions/Route%20middag/address-check']);
+    checkStatus = { state: 'running', phase: 'geocoding', completed: 5, total: 9 };
+    await page.getByText('5/9 adressen gecontroleerd').waitFor();
+    assert.equal(await page.getByLabel('Voortgang adrescontrole').getAttribute('value'), '5');
+    checkStatus = { state: 'running', phase: 'geocoding', completed: 10, total: 9 };
+    await page.getByText('De voortgang van de adrescontrole is ongeldig.').waitFor();
+    assert.equal(await page.getByText('5/9 adressen gecontroleerd').count(), 0);
+    checkStatus = { state: 'running', phase: 'geometry' };
+    await page.getByText('Adrescontrole voltooid. Lokale geometrie wordt verwerkt...').waitFor();
+    assert.equal(await page.getByText('5/9 adressen gecontroleerd').count(), 0);
     await toast.waitFor({ state: 'hidden', timeout: 7000 });
     assert.equal(uploads[0].name, 'Route middag');
     assert.deepEqual(uploads[0].csv.split('\r\n').slice(1).map(row => row.split(';')[6]), Array(9).fill('3'));
     assert.deepEqual(uploads[0].csv.split('\r\n')[1].split(';').filter((_, index) => [0, 1, 7, 8, 9, 10].includes(index)),
       ['A', 'Bewoner', 'ja', 'Groot', 'klein', 'K1']);
     await page.locator('#version-select').selectOption('new');
+    checkStatus = null;
+    assert.equal(await page.getByText('Lokale geometrie wordt verwerkt...', { exact: false }).count(), 0);
     await versionName.fill('route middag');
     assert.match(await page.locator('#version-name-help + .error-notice').textContent(), /bestaat al/);
     assert.equal(await next.isDisabled(), true);
