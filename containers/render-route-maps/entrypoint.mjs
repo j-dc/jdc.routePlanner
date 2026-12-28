@@ -56,12 +56,14 @@ try {
   await page.getByRole('button', { name: 'Ga naar Routeplanning' }).click({ timeout: 60000 });
   const group = page.getByRole('group', { name: 'Routes op de kaart' });
   await group.waitFor({ timeout: 600000 });
+  phase = 'lokale contouren controleren';
   await page.waitForFunction(() => {
     const state = document.querySelector('.map')?.getAttribute('data-geometry-state');
     return state === 'ready' || state === 'error';
   }, null, { timeout: 600000 });
   if (await page.locator('.map').getAttribute('data-geometry-state') !== 'ready')
     throw new Error('Lokale contouren konden niet worden geladen.');
+  phase = 'chauffeurs op kaart controleren';
   const buttons = group.locator('button[data-driver]');
   const actualDrivers = (await buttons.evaluateAll(elements => elements.map(element => Number(element.getAttribute('data-driver')))))
     .sort((a, b) => a - b);

@@ -49,12 +49,12 @@ export interface MapLocation {
       <p class="map-warning" *ngIf="missingCount" role="alert">{{ missingCount }} leveringen hebben geen bruikbare bevestigde coördinaten.</p>
       <p class="map-warning" *ngIf="routeError" role="alert">{{ routeError }} <button type="button" (click)="loadRoutes()">Opnieuw proberen</button></p>
       <p class="map-empty" *ngIf="routeLoading" role="status">Routes op de kaart laden…</p>
-      <div class="geometry-notice" [class.missing-contours]="!geometryRunning && !geometryBusy && !geometryError && missingContours" *ngIf="geometryError || missingContours || geometryRunning || geometryBusy" role="status">
-        <span *ngIf="geometryRunning">Lokale geometrie wordt gerendered...</span>
-        <span *ngIf="!geometryRunning && geometryBusy">Er loopt al een andere verwerking.</span>
-        <span *ngIf="!geometryRunning && !geometryBusy && geometryError">{{ geometryError }}</span>
-        <span *ngIf="!geometryRunning && !geometryBusy && !geometryError && missingContours">Voor {{ missingContours }} leveringen is geen lokale contour beschikbaar.</span>
-        <button *ngIf="!geometryRunning && !geometryBusy" type="button" (click)="refreshGeometry()" [disabled]="geometryStarting">{{ geometryStarting ? 'Starten...' : 'Herbereken en laad de lokale geometrie' }}</button>
+      <div class="geometry-notice" [class.missing-contours]="!geometryPreparing && !geometryRunning && !geometryBusy && !geometryError && missingContours" *ngIf="geometryPreparing || geometryError || missingContours || geometryRunning || geometryBusy" role="status">
+        <span *ngIf="geometryPreparing || geometryRunning">Lokale geometrie wordt gerendered...</span>
+        <span *ngIf="!geometryPreparing && !geometryRunning && geometryBusy">Er loopt al een andere verwerking.</span>
+        <span *ngIf="!geometryPreparing && !geometryRunning && !geometryBusy && geometryError">{{ geometryError }}</span>
+        <span *ngIf="!geometryPreparing && !geometryRunning && !geometryBusy && !geometryError && missingContours">Voor {{ missingContours }} leveringen is geen lokale contour beschikbaar.</span>
+        <button *ngIf="!geometryPreparing && !geometryRunning && !geometryBusy" type="button" (click)="refreshGeometry()" [disabled]="geometryStarting">{{ geometryStarting ? 'Starten...' : 'Herbereken en laad de lokale geometrie' }}</button>
       </div>
       <div class="route-legend" *ngIf="routeLegend.length" role="group" aria-label="Routes op de kaart">
         <button type="button" [attr.aria-pressed]="selectedDriver === null" (click)="selectRoute(null)">Alle routes</button>
@@ -66,7 +66,7 @@ export interface MapLocation {
       <div class="map-body">
         <div class="map-container">
           <div #mapTarget class="map" tabindex="0" aria-label="Kaart met bevestigde leverlocaties" [attr.data-render-state]="mapRenderState"
-            [attr.data-geometry-state]="geometryLoading || geometryRunning || geometryBusy || geometryStarting ? 'loading' : geometryError ? 'error' : 'ready'"></div>
+            [attr.data-geometry-state]="geometryPreparing || geometryLoading || geometryRunning || geometryBusy || geometryStarting ? 'loading' : geometryError ? 'error' : 'ready'"></div>
           <details class="map-options">
             <summary>Kaartopties</summary>
             <label><input #clusterOption type="checkbox" [checked]="clusteringEnabled" (change)="setClustering(clusterOption.checked)"> Leveradressen clusteren</label>

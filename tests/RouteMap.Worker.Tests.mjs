@@ -20,6 +20,9 @@ const snapshot = { version, routes: [{ driver: 1 }, { driver: 2 }], locations: [
 let snapshotReads = 0;
 let changeSnapshot = false;
 let failSnapshot = false;
+let delayGeometry = false;
+let geometryReady = false;
+let geometryStarts = 0;
 const responses = {
   '/api/versions': [version],
   [`/api/versions/${versionPath}/address-check`]: { state: 'completed' },
@@ -41,6 +44,10 @@ const server = createServer(async (request, response) => {
   const path = new URL(request.url, 'http://localhost').pathname;
   if (request.headers.host === 'routeplanner-api:8080') {
     response.setHeader('access-control-allow-origin', 'http://routeplanner-ui:8080');
+    if (request.method === 'OPTIONS') {
+      response.writeHead(204, { 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': 'content-type' });
+      return response.end();
+    }
     response.setHeader('content-type', 'application/json');
     if (path === `/api/versions/${versionPath}/driver-pdf-data`) {
       if (failSnapshot) {
@@ -49,6 +56,20 @@ const server = createServer(async (request, response) => {
       }
       snapshotReads++;
       return response.end(JSON.stringify(changeSnapshot && snapshotReads > 1 ? { ...snapshot, changed: true } : snapshot));
+    }
+    if (delayGeometry && path === `/api/versions/${versionPath}/osm-geometry/status`)
+      return response.end(JSON.stringify({ state: geometryStarts ? (geometryReady ? 'completed' : 'running') : 'idle' }));
+    if (delayGeometry && path === `/api/versions/${versionPath}/osm-geometry`) {
+      if (request.method === 'POST') {
+        geometryStarts++;
+        setTimeout(() => { geometryReady = true; }, 2500);
+        response.writeHead(202);
+        return response.end('{"state":"running"}');
+      }
+      if (!geometryReady) {
+        response.writeHead(404);
+        return response.end('{}');
+      }
     }
     if (!(path in responses)) response.writeHead(404);
     return response.end(JSON.stringify(responses[path] ?? {}));
@@ -133,4 +154,25 @@ test('browser job reports a network error without exposing route data', async ()
   const result = await runWorker();
   assert.equal(result.code, 1, result.output);
   assert.match(result.output, /routegegevens ophalen \(TypeError, oorzaak: ECONNREFUSED\)/);
+});
+
+test('browser job waits for newly started local geometry before rendering', async () => {
+  await mkdir(`/output/${version}`, { recursive: true });
+  await writeFile('/jobs/route-map-version', version);
+  delayGeometry = true;
+  geometryReady = false;
+  geometryStarts = 0;
+  changeSnapshot = false;
+  snapshotReads = 0;
+  await new Promise(resolve => server.listen(8080, '0.0.0.0', resolve));
+  try {
+    const result = await runWorker();
+    assert.equal(result.code, 0, result.output);
+    assert.equal(geometryStarts, 1);
+    assert.equal(geometryReady, true);
+    assert.deepEqual((await readdir(`/output/${version}/route-maps`)).sort(), ['chauffeur-1.png', 'chauffeur-2.png', 'manifest.json']);
+  } finally {
+    delayGeometry = false;
+    await new Promise(resolve => server.close(resolve));
+  }
 });
