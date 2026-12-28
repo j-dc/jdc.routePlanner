@@ -20,10 +20,11 @@
 
   <div class="version-bar">
     <label for="version-select">Planningsversie</label>
-    <select id="version-select" [ngModel]="selectedVersion" (ngModelChange)="selectVersion($event)" [disabled]="versionsLoading || uploading || loading || saving || searching || checkStarting">
-      <option value="new">Nieuwe versie</option>
+    <select id="version-select" [ngModel]="selectedVersion === 'new' ? '' : selectedVersion" (ngModelChange)="selectVersion($event)" [disabled]="versionsLoading || uploading || loading || saving || searching || checkStarting">
+      <option value="" disabled>Kies een planning</option>
       <option *ngFor="let version of versions" [value]="version">{{ versionLabel(version) }}</option>
     </select>
+    <button class="accept-button next-step-button" type="button" (click)="selectVersion('new')" [disabled]="versionsLoading || uploading || loading || saving || searching || checkStarting">Voeg nieuwe routeplanning toe</button>
     <span class="version-key" *ngIf="selectedVersion !== 'new' && selectedVersion !== 'legacy' && versionLabel(selectedVersion) !== selectedVersion">{{ selectedVersion }}</span>
   </div>
   <div class="notice error-notice" *ngIf="versionError" role="alert">{{ versionError }}</div>

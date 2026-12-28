@@ -56,9 +56,14 @@ test('CSV field selection validates and optionally defaults invalid package coun
     });
     await page.goto('http://127.0.0.1:18090/');
     const versionName = page.getByLabel('Naam van de planningsversie');
+    const versionSelect = page.locator('#version-select');
+    const addPlanning = page.getByRole('button', { name: 'Voeg nieuwe routeplanning toe' });
     const next = page.getByRole('button', { name: 'Volgende' });
     const previous = page.getByRole('button', { name: 'Vorige' });
     assert.equal(await versionName.isVisible(), true);
+    assert.equal(await versionSelect.inputValue(), '');
+    assert.equal(await versionSelect.locator('option[value="new"]').count(), 0);
+    assert.equal(await addPlanning.isVisible(), true);
     assert.equal(await page.locator('#csv-file').count(), 0);
     assert.equal(await next.isDisabled(), true);
     await versionName.fill('../onveilig');
@@ -138,8 +143,13 @@ test('CSV field selection validates and optionally defaults invalid package coun
     assert.deepEqual(uploads[0].csv.split('\r\n').slice(1).map(row => row.split(';')[6]), Array(9).fill('3'));
     assert.deepEqual(uploads[0].csv.split('\r\n')[1].split(';').filter((_, index) => [0, 1, 7, 8, 9, 10].includes(index)),
       ['A', 'Bewoner', 'ja', 'Groot', 'klein', 'K1']);
-    await page.locator('#version-select').selectOption('new');
+    await addPlanning.click();
     checkStatus = null;
+    assert.equal(await versionSelect.inputValue(), '');
+    await versionSelect.selectOption('Route middag');
+    await page.getByText('Automatische adrescontrole loopt...').waitFor();
+    await addPlanning.click();
+    assert.equal(await versionSelect.inputValue(), '');
     assert.equal(await page.getByText('Lokale geometrie wordt verwerkt...', { exact: false }).count(), 0);
     await versionName.fill('route middag');
     assert.match(await page.locator('#version-name-help + .error-notice').textContent(), /bestaat al/);
@@ -160,7 +170,7 @@ test('CSV field selection validates and optionally defaults invalid package coun
       ['1', '1', '1', '1', '1', '1', '2', '2147483647', '\u00852\u0085']);
     assert.deepEqual(uploads[1].csv.split('\r\n')[1].split(';').slice(8, 10), ['', 'klein']);
 
-    await page.locator('#version-select').selectOption('new');
+    await addPlanning.click();
     const missing = 'straat;nr.;postcode;gemeente\nTeststraat;1;1000;Teststad';
     await versionName.fill('Route avond');
     await next.click();

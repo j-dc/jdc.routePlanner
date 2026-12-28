@@ -9,7 +9,7 @@ h1 { margin-bottom: 0; font-size: 21px; line-height: 1.15; }
 .run-state { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 13px; font-weight: 650; }
 .state-dot { width: 9px; height: 9px; border-radius: 50%; background: #c2832f; }
 .state-dot.complete { background: #28815e; }
-.version-bar { display: flex; align-items: center; gap: 12px; margin-top: 20px; }
+.version-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 20px; }
 .version-bar label { flex: 0 0 auto; font-size: 12px; font-weight: 750; }
 .version-bar select { min-width: 220px; max-width: 100%; min-height: 38px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--ink); font-size: 13px; }
 .version-key { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
