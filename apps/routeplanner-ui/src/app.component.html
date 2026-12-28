@@ -19,7 +19,7 @@
   </div>
 
   <div class="version-bar">
-    <label for="version-select">Planningsversie</label>
+    <label for="version-select">Routeplanning</label>
     <select id="version-select" [ngModel]="selectedVersion === 'new' ? '' : selectedVersion" (ngModelChange)="selectVersion($event)" [disabled]="managingPlans || versionsLoading || uploading || loading || saving || searching || checkStarting">
       <option value="" disabled>Kies een planning</option>
       <option *ngFor="let version of versions" [value]="version">{{ versionLabel(version) }}</option>
@@ -94,7 +94,7 @@
       {{ inputPhase === 'name' ? '1 van 4 · Versienaam' : inputPhase === 'file' ? '2 van 4 · Bestand' : inputPhase === 'address' ? '3 van 4 · Adreskolommen' : '4 van 4 · Extra kolommen' }}
     </p>
     <div class="file-field" *ngIf="inputPhase === 'name'">
-      <label for="version-name">Naam van de planningsversie</label>
+      <label for="version-name">Naam van de routeplanning</label>
       <input id="version-name" type="text" [(ngModel)]="versionName" maxlength="64" [disabled]="uploading" aria-describedby="version-name-help">
       <p id="version-name-help">Gebruik letters zonder accenten, cijfers, spaties, koppeltekens en underscores.</p>
       <p class="notice error-notice" *ngIf="versionName && versionNameError" role="alert">{{ versionNameError }}</p>

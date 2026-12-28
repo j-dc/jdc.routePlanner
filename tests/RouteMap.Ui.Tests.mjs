@@ -55,7 +55,7 @@ test('CSV field selection validates and optionally defaults invalid package coun
       return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(body) });
     });
     await page.goto('http://127.0.0.1:18090/');
-    const versionName = page.getByLabel('Naam van de planningsversie');
+    const versionName = page.getByLabel('Naam van de routeplanning');
     const versionSelect = page.locator('#version-select');
     const addPlanning = page.getByRole('button', { name: 'Voeg nieuwe routeplanning toe' });
     const next = page.getByRole('button', { name: 'Volgende' });

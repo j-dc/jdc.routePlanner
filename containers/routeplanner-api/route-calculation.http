@@ -1,13 +1,13 @@
 @baseUrl = http://routing-api.localtest.me
 @version = 20261117T1234561234567Z
 
-### Matrixberekening voor een bestaande planningsversie
+### Matrixberekening voor een bestaande routeplanning
 POST {{baseUrl}}/api/versions/{{version}}/matrix-calculation
 Content-Type: application/json
 
 {}
 
-### Matrixberekening voor een onbekende planningsversie
+### Matrixberekening voor een onbekende routeplanning
 POST {{baseUrl}}/api/versions/invalid/matrix-calculation
 Content-Type: application/json
 
@@ -46,7 +46,7 @@ Content-Type: application/json
 ### Actueel route-resultaat
 GET {{baseUrl}}/api/versions/{{version}}/routes
 
-### Onbekende planningsversie
+### Onbekende routeplanning
 POST {{baseUrl}}/api/versions/invalid/route-calculation
 Content-Type: application/json
 

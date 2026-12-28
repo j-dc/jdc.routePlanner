@@ -510,7 +510,7 @@ app.MapPost("/api/versions/{version}/matrix-calculation", async (string version,
     }
 })
 .WithName("CalculateMatrix")
-.WithSummary("Start matrixberekening voor een planningsversie")
+.WithSummary("Start matrixberekening voor een routeplanning")
 .WithDescription("Start een asynchrone Valhalla-matrixberekening voor de bevestigde leveringen.")
 .Produces<MatrixStatus>(StatusCodes.Status202Accepted)
 .ProducesProblem(StatusCodes.Status409Conflict)
@@ -561,7 +561,7 @@ app.MapPost("/api/versions/{version}/route-calculation", async (string version, 
     }
 })
 .WithName("CalculateRoute")
-.WithSummary("Start routeberekening voor een planningsversie")
+.WithSummary("Start routeberekening voor een routeplanning")
 .WithDescription("Verdeel leveringen met VROOM over de geselecteerde chauffeurs.")
 .Produces<MatrixStatus>(StatusCodes.Status202Accepted)
 .ProducesProblem(StatusCodes.Status409Conflict)

@@ -8,7 +8,7 @@ const outputRoot = '/output';
 const api = 'http://routeplanner-api:8080';
 const site = 'http://routeplanner-ui:8080';
 const version = (await readFile('/jobs/route-map-version', 'utf8')).trim();
-if (!validVersion(version)) throw new Error('Ongeldige planningsversie.');
+if (!validVersion(version)) throw new Error('Ongeldige routeplanning.');
 process.umask(0o077);
 const directory = join(outputRoot, version);
 const staging = join(directory, `.route-maps-staging-${randomUUID()}`);
