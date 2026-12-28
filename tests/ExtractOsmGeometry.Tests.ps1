@@ -32,6 +32,24 @@ BeforeAll {
         & pwsh -NoLogo -NoProfile -File $script:Entrypoint *> $null
         return $LASTEXITCODE
     }
+
+    function Write-TestReview {
+        param([string]$Directory, [object[]]$Records)
+        $reportPath = "$Directory/$script:Version/address-check.json"
+        $inputPath = "$Directory/ritten-$script:Version.csv"
+        $fingerprint = [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData(
+                [byte[]]([System.IO.File]::ReadAllBytes($reportPath) + [System.IO.File]::ReadAllBytes($inputPath))))
+        $review = @{ sourceFingerprint = $fingerprint; records = $Records }
+        [System.IO.File]::WriteAllText("$Directory/address-review-$script:Version.json", ($review | ConvertTo-Json -Depth 10))
+        return $review
+    }
+
+    function New-AcceptedRecord {
+        param([int]$Number, [string]$Candidate)
+        return @{ csvRecordNumber = $Number; decision = 'accepted'; selectedCandidateId = $Candidate
+            latitude = 50.0; longitude = 3.0
+            candidates = @(@{ candidateId = $Candidate; geometryIsValid = $true; longitude = 3.0; latitude = 50.0 }) }
+    }
 }
 
 Describe 'extract-osm-geometry entrypoint' {
@@ -46,12 +64,12 @@ Describe 'extract-osm-geometry entrypoint' {
         }
     }
 
-    It 'extracts local objects, reports missing ids and ignores a stale review' {
+    It 'extracts confirmed objects and rejects incomplete or stale reviews without replacing output' {
         $directory = New-TestDirectory
         try {
             Set-Content -LiteralPath "$directory/synthetic.osm" -Value $script:OsmXml -Encoding utf8
             & osmium cat "$directory/synthetic.osm" -o "$directory/synthetic.osm.pbf"
-            $report = @{ InputSha256 = 'INPUT'; Results = @(
+            $report = @{ InputSha256 = 'INPUT'; TotalRecords = 4; Results = @(
                     @{ CsvRecordNumber = 2; Status = 'valid'; Longitude = 3.01; Latitude = 50.0; Candidates = @(
                             @{ CandidateId = 'N/1'; GeometryIsValid = $true; Longitude = 3.0; Latitude = 50.0 },
                             @{ CandidateId = 'W/10'; GeometryIsValid = $true; Longitude = 3.01; Latitude = 50.0 }) },
@@ -64,13 +82,9 @@ Describe 'extract-osm-geometry entrypoint' {
             $inputPath = "$directory/ritten-$script:Version.csv"
             [System.IO.File]::WriteAllText($reportPath, ($report | ConvertTo-Json -Depth 10))
             [System.IO.File]::WriteAllBytes($inputPath, [System.Text.Encoding]::UTF8.GetBytes('synthetic input'))
-            $fingerprint = [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData(
-                    [byte[]]([System.IO.File]::ReadAllBytes($reportPath) + [System.IO.File]::ReadAllBytes($inputPath))))
-            $review = @{ sourceFingerprint = $fingerprint; records = @(@{
-                        csvRecordNumber = 2; decision = 'accepted'; selectedCandidateId = 'N/5'
-                        candidates = @(@{ candidateId = 'N/5'; geometryIsValid = $true; longitude = 3.0; latitude = 50.0 }) }) }
             $reviewPath = "$directory/address-review-$script:Version.json"
-            [System.IO.File]::WriteAllText($reviewPath, ($review | ConvertTo-Json -Depth 10))
+            $review = Write-TestReview $directory @((New-AcceptedRecord 2 'N/5'), (New-AcceptedRecord 3 'N/5'),
+                (New-AcceptedRecord 4 'W/999'), (New-AcceptedRecord 5 'fallback'))
             $environment = @{ CHECK_ADDRESSES_VERSION = $script:Version; GEOMETRY_REPORT_DIR = $directory; GEOMETRY_OUTPUT_DIR = $directory
                 GEOMETRY_INPUT_DIR = $directory; GEOMETRY_REVIEW_DIR = $directory; OSM_PBF_PATH = "$directory/synthetic.osm.pbf" }
 
@@ -79,19 +93,25 @@ Describe 'extract-osm-geometry entrypoint' {
             $data = Get-Content -LiteralPath $outputPath -Raw | ConvertFrom-Json
             @($data.features).id | Should -Be @('N/5')
             $data.features[0].geometry.type | Should -Be 'Point'
-            @($data.features[0].properties.recordNumbers) | Should -Be @(2)
+            @($data.features[0].properties.recordNumbers) | Should -Be @(2, 3)
             @($data.metadata.missingObjects).Count | Should -Be 1
             $data.metadata.missingObjects[0].candidateId | Should -Be 'W/999'
             @($data.metadata.missingObjects[0].recordNumbers) | Should -Be @(4)
             $data.metadata.unidentifiableCandidates[0].candidateId | Should -Be 'fallback'
             [System.IO.File]::GetUnixFileMode($outputPath).HasFlag([System.IO.UnixFileMode]::OtherRead) | Should -BeTrue
 
+            $original = [System.IO.File]::ReadAllText($outputPath)
+            foreach ($decision in @('pending', 'unresolved')) {
+                $review.records[1].decision = $decision
+                [System.IO.File]::WriteAllText($reviewPath, ($review | ConvertTo-Json -Depth 10))
+                Invoke-Extraction $directory $environment | Should -Not -Be 0
+                [System.IO.File]::ReadAllText($outputPath) | Should -BeExactly $original
+            }
+            $review.records[1].decision = 'accepted'
             $review.sourceFingerprint = 'STALE'
             [System.IO.File]::WriteAllText($reviewPath, ($review | ConvertTo-Json -Depth 10))
-            Invoke-Extraction $directory $environment | Should -Be 0
-            $staleIds = @((Get-Content -LiteralPath $outputPath -Raw | ConvertFrom-Json).features).id
-            $staleIds | Should -Not -Contain 'N/5'
-            $staleIds | Should -Contain 'W/10'
+            Invoke-Extraction $directory $environment | Should -Not -Be 0
+            [System.IO.File]::ReadAllText($outputPath) | Should -BeExactly $original
         }
         finally { Remove-Item -LiteralPath $directory -Recurse -Force }
     }
@@ -124,13 +144,14 @@ Describe 'extract-osm-geometry entrypoint' {
         try {
             Set-Content -LiteralPath "$directory/synthetic.osm" -Value $script:OsmXml -Encoding utf8
             & osmium cat "$directory/synthetic.osm" -o "$directory/synthetic.osm.pbf"
-            $report = @{ InputSha256 = 'INPUT'; Results = @(
+            $report = @{ InputSha256 = 'INPUT'; TotalRecords = 1; Results = @(
                     @{ CsvRecordNumber = 2; Status = 'valid'; Longitude = 3.01; Latitude = 50.0; Candidates = @(
                             @{ CandidateId = 'W/10'; GeometryIsValid = $true; Longitude = 3.01; Latitude = 50.0 }) }) }
             $reportPath = "$directory/$script:Version/address-check.json"
             $inputPath = "$directory/ritten-$script:Version.csv"
             [System.IO.File]::WriteAllText($reportPath, ($report | ConvertTo-Json -Depth 10))
             [System.IO.File]::WriteAllBytes($inputPath, [System.Text.Encoding]::UTF8.GetBytes('synthetic input'))
+            $null = Write-TestReview $directory @((New-AcceptedRecord 2 'W/10'))
             $settings = @{ StartLocation = @{
                     Label = 'Test Location'
                     Street = 'Test Street'
@@ -164,13 +185,14 @@ Describe 'extract-osm-geometry entrypoint' {
         try {
             Set-Content -LiteralPath "$directory/synthetic.osm" -Value $script:OsmXml -Encoding utf8
             & osmium cat "$directory/synthetic.osm" -o "$directory/synthetic.osm.pbf"
-            $report = @{ InputSha256 = 'INPUT'; Results = @(
+            $report = @{ InputSha256 = 'INPUT'; TotalRecords = 1; Results = @(
                     @{ CsvRecordNumber = 2; Status = 'valid'; Longitude = 3.01; Latitude = 50.0; Candidates = @(
                             @{ CandidateId = 'W/10'; GeometryIsValid = $true; Longitude = 3.01; Latitude = 50.0 }) }) }
             $reportPath = "$directory/$script:Version/address-check.json"
             $inputPath = "$directory/ritten-$script:Version.csv"
             [System.IO.File]::WriteAllText($reportPath, ($report | ConvertTo-Json -Depth 10))
             [System.IO.File]::WriteAllBytes($inputPath, [System.Text.Encoding]::UTF8.GetBytes('synthetic input'))
+            $null = Write-TestReview $directory @((New-AcceptedRecord 2 'W/10'))
             $environment = @{ CHECK_ADDRESSES_VERSION = $script:Version; GEOMETRY_REPORT_DIR = $directory; GEOMETRY_OUTPUT_DIR = $directory
                 GEOMETRY_INPUT_DIR = $directory; GEOMETRY_REVIEW_DIR = $directory; GEOMETRY_SETTINGS_DIR = $directory; OSM_PBF_PATH = "$directory/synthetic.osm.pbf" }
 

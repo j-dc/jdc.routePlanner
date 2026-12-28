@@ -100,31 +100,13 @@ test('only the configured service can start and duplicate starts are rejected', 
   assert.equal((await fetch(broker('/start/ongeldig!'), { method: 'POST' })).status, 404);
 });
 
-test('geometry starts after geocoding and completion waits for it', async () => {
+test('geocoding completes without automatically starting geometry', async () => {
   state = 'exited';
   exitCode = 2;
-  const extracting = await (await fetch(broker(`/status/${version}`))).json();
-  assert.equal(extracting.state, 'running');
-  assert.equal(extracting.phase, 'geometry');
-  assert.equal(extracting.runId, null);
-  const deadline = Date.now() + 5000;
-  while (geometryStarts === 0 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
-  assert.equal(geometryStarts, 1);
-  assert.equal(await readFile('/jobs/geometry-version', 'utf8'), version);
-  assert.equal((await (await fetch(broker(`/status/${version}`))).json()).state, 'running');
-  geometryState = 'exited';
   assert.equal((await (await fetch(broker(`/status/${version}`))).json()).state, 'completed');
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  assert.equal(geometryStarts, 0);
   assert.equal((await (await fetch(broker(`/status/${otherVersion}`))).json()).state, 'idle');
-  const savedDeadline = Date.now() + 5000;
-  let savedJob;
-  do {
-    savedJob = JSON.parse(await readFile('/jobs/geometry.json', 'utf8'));
-    if (savedJob.Result !== 'completed') await new Promise(resolve => setTimeout(resolve, 50));
-  } while (savedJob.Result !== 'completed' && Date.now() < savedDeadline);
-  assert.equal(savedJob.Result, 'completed');
-  geometryState = 'created';
-  assert.equal((await (await fetch(broker(`/status/${version}`))).json()).state, 'completed');
-  geometryState = 'exited';
   project = 'other-project';
   assert.equal((await fetch(broker(`/start/${otherVersion}`), { method: 'POST' })).status, 503);
   assert.equal(starts, 1);
@@ -138,6 +120,9 @@ test('geometry can be refreshed separately without replacing the address-check v
   assert.equal(await readFile('/jobs/geometry-version', 'utf8'), otherVersion);
   assert.equal((await (await fetch(broker(`/geometry/status/${otherVersion}`))).json()).state, 'running');
   assert.equal((await (await fetch(broker(`/geometry/status/${version}`))).json()).state, 'busy');
+  assert.equal((await (await fetch(broker(`/status/${version}`))).json()).state, 'completed');
+  assert.equal((await (await fetch(broker(`/status/${otherVersion}`))).json()).state, 'busy');
+  assert.equal((await fetch(broker(`/start/${otherVersion}`), { method: 'POST' })).status, 409);
   assert.equal((await fetch(broker(`/geometry/start/${version}`), { method: 'POST' })).status, 409);
   geometryState = 'exited';
   geometryExitCode = 1;

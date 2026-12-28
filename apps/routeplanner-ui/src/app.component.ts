@@ -96,6 +96,10 @@ export class AppComponent implements OnInit, OnDestroy {
     ['rit', 'naam', 'straat', 'nr.', 'postcode', 'gemeente', 'aantal', 'bellen', 'Opmerking', 'opmerking', 'klas'];
   private fileSelection = 0;
   private statusTimer: ReturnType<typeof setTimeout> | null = null;
+  private geometryTimer: ReturnType<typeof setTimeout> | null = null;
+  private geometryGeneration = 0;
+  private geometryChecking = false;
+  private geometryStarted = false;
   private inputMessageTimer: ReturnType<typeof setTimeout> | null = null;
   private savedMessageTimer: ReturnType<typeof setTimeout> | null = null;
   private autoCheckAttempted = false;
@@ -162,6 +166,8 @@ export class AppComponent implements OnInit, OnDestroy {
   checkMissing = false;
   checkAvailable = false;
   checkStatusError = '';
+  geometryPreparing = false;
+  geometryError = '';
 
   ngOnInit(): void {
     this.http.get<string[]>(`${this.apiUrl}/api/versions`).subscribe({
@@ -175,6 +181,7 @@ export class AppComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.clearStatusTimer();
+    this.cancelGeometryPreparation();
     this.clearInputMessage();
     this.clearSavedMessage();
   }
@@ -190,6 +197,7 @@ export class AppComponent implements OnInit, OnDestroy {
 
   selectVersion(version: string): void {
     this.clearStatusTimer();
+    this.cancelGeometryPreparation();
     this.routeAvailable = false;
     this.routeSetupComplete = false;
     this.selectedVersion = version;
@@ -356,6 +364,79 @@ export class AppComponent implements OnInit, OnDestroy {
   private clearStatusTimer(): void {
     if (this.statusTimer !== null) clearTimeout(this.statusTimer);
     this.statusTimer = null;
+  }
+
+  private cancelGeometryPreparation(): void {
+    this.geometryGeneration++;
+    if (this.geometryTimer !== null) clearTimeout(this.geometryTimer);
+    this.geometryTimer = null;
+    this.geometryChecking = false;
+    this.geometryStarted = false;
+    this.geometryPreparing = false;
+    this.geometryError = '';
+  }
+
+  retryGeometryPreparation(): void {
+    this.cancelGeometryPreparation();
+    this.ensureGeometry();
+  }
+
+  private ensureGeometry(): void {
+    if (!this.document?.readyForNextStep || this.geometryChecking || this.selectedVersion === 'new') return;
+    if (this.geometryTimer !== null) clearTimeout(this.geometryTimer);
+    this.geometryTimer = null;
+    const version = this.selectedVersion;
+    const generation = this.geometryGeneration;
+    const current = () => generation === this.geometryGeneration && version === this.selectedVersion && !!this.document?.readyForNextStep;
+    const url = `${this.apiUrl}/api/versions/${encodeURIComponent(version)}/osm-geometry`;
+    const fail = (error: unknown) => {
+      if (!current()) return;
+      this.geometryChecking = false;
+      this.geometryPreparing = false;
+      this.geometryError = this.errorText(error, 'De lokale geometrie kon niet worden verwerkt.');
+    };
+    const retry = () => {
+      if (!current()) return;
+      this.geometryChecking = false;
+      this.geometryTimer = setTimeout(() => this.ensureGeometry(), 2000);
+    };
+    this.geometryChecking = true;
+    this.geometryPreparing = true;
+    this.geometryError = '';
+    this.http.get<object>(url).subscribe({
+      next: () => {
+        if (!current()) return;
+        this.geometryChecking = false;
+        this.geometryPreparing = false;
+      },
+      error: error => {
+        if (!current()) return;
+        if (!(error instanceof HttpErrorResponse) || ![404, 409].includes(error.status)) {
+          fail(error);
+          return;
+        }
+        this.http.get<{ state: string }>(`${url}/status`).subscribe({
+          next: status => {
+            if (!current()) return;
+            if (status.state === 'running' || status.state === 'busy') {
+              retry();
+            } else if (status.state === 'failed' && this.geometryStarted) {
+              fail('De lokale geometrie kon niet worden verwerkt.');
+            } else {
+              this.http.post(url, {}).subscribe({
+                next: () => { if (current()) { this.geometryStarted = true; retry(); } },
+                error: startError => {
+                  if (startError instanceof HttpErrorResponse && startError.status === 409 &&
+                      startError.error?.detail === 'Er loopt al een adrescontrole of geometrie-extractie.') retry();
+                  else fail(startError);
+                },
+              });
+            }
+          },
+          error: fail,
+        });
+      },
+    });
   }
 
   private clearInputMessage(): void {
@@ -560,6 +641,7 @@ export class AppComponent implements OnInit, OnDestroy {
         if (version !== this.selectedVersion) return;
         this.document = document;
         this.loading = false;
+        this.ensureGeometry();
         const firstOpen = this.visibleRecords.find(record => record.decision === 'pending' || record.decision === 'unresolved');
         this.selectRecord(firstOpen ?? this.visibleRecords[0] ?? null);
       },
@@ -642,6 +724,8 @@ export class AppComponent implements OnInit, OnDestroy {
       next: document => {
         this.document = document;
         this.saving = false;
+        if (document.readyForNextStep) this.ensureGeometry();
+        else this.cancelGeometryPreparation();
         const nextOpen = this.visibleRecords.find(record =>
           (record.decision === 'pending' || record.decision === 'unresolved') &&
           record.csvRecordNumber !== currentRecordNumber);

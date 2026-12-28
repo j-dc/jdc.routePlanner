@@ -77,10 +77,6 @@ if ($PSCmdlet.ShouldProcess($ServiceName, "Start Docker Compose service using '$
         if ($checkExitCode -notin @(0, 2)) {
             throw "Docker Compose service '$ServiceName' failed with exit code $checkExitCode."
         }
-        & docker @composeArguments run --rm --no-deps --env "CHECK_ADDRESSES_VERSION=$Version" extract-osm-geometry
-        if ($LASTEXITCODE -ne 0) {
-            throw 'The local OSM geometry extraction failed.'
-        }
         if ($checkExitCode -eq 2) {
             throw "Docker Compose service '$ServiceName' reported addresses requiring review (exit code 2)."
         }

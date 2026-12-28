@@ -293,6 +293,8 @@ test('candidate buttons save the selected location directly and handle errors', 
       readyForNextStep: records.every(record => record.decision === 'accepted'), records
     });
     const requests = [];
+    let geometryStarts = 0;
+    let geometryReady = false;
     let releaseSave;
     const saveGate = new Promise(resolve => { releaseSave = resolve; });
     await page.route('https://routing-api.localtest.me/**', async route => {
@@ -301,6 +303,15 @@ test('candidate buttons save the selected location directly and handle errors', 
       const reply = (status, body) => route.fulfill({ status, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(body) });
       if (path === '/api/versions') return reply(200, ['legacy']);
       if (path.endsWith('/address-check')) return reply(200, { state: 'completed' });
+      if (path.endsWith('/osm-geometry/status')) return reply(200, { state: geometryReady ? 'completed' : 'idle' });
+      if (path.endsWith('/osm-geometry')) {
+        if (request.method() === 'POST') {
+          geometryStarts++;
+          geometryReady = true;
+          return reply(202, { state: 'running' });
+        }
+        return reply(geometryReady ? 200 : 404, geometryReady ? { type: 'FeatureCollection', features: [] } : {});
+      }
       if (request.method() === 'GET' && path.endsWith('/review')) return reply(200, review());
       if (request.method() === 'PUT' && /\/review\/\d+$/.test(path)) {
         const body = request.postDataJSON();
@@ -343,11 +354,15 @@ test('candidate buttons save the selected location directly and handle errors', 
     await page.locator('#review-notes').fill('Niet gevonden');
     await page.getByRole('button', { name: 'Markeer onopgelost' }).click();
     await page.getByText('Onopgelost gemarkeerd en opgeslagen.').waitFor();
+    assert.equal(geometryStarts, 0);
     assert.deepEqual(requests[2], {
       path: '/api/versions/legacy/review/3',
       body: { decision: 'unresolved', candidateId: null, notes: 'Niet gevonden' }
     });
+    const geometryStart = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/osm-geometry'));
     await page.getByRole('button', { name: 'Kies deze locatie: Eerste 1' }).click();
+    await geometryStart;
+    assert.equal(geometryStarts, 1);
     await page.getByText('Locatie bevestigd en opgeslagen.').waitFor();
     assert.equal(await page.locator('.record-row').count(), 0);
     assert.equal(await page.locator('[aria-label="Adres beoordelen"]').count(), 0);
@@ -361,10 +376,19 @@ test('candidate buttons save the selected location directly and handle errors', 
     await page.getByRole('button', { name: 'Gereed', exact: true }).click();
     assert.match(await page.locator('.record-row.selected').textContent(), /CSV-rij 2/);
     assert.match(await page.locator('.detail-heading .eyebrow').textContent(), /CSV-rij 2/);
+    geometryReady = false;
     await page.reload();
+    const restartedGeometry = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/osm-geometry'));
     await page.locator('#version-select').selectOption('legacy');
+    await restartedGeometry;
+    assert.equal(geometryStarts, 2);
     await page.getByRole('heading', { name: 'Geen adressen in dit filter' }).waitFor();
     assert.equal(await page.locator('[aria-label="Adres beoordelen"]').count(), 0);
+    await page.reload();
+    const loadedGeometry = page.waitForResponse(response => response.request().method() === 'GET' && response.url().endsWith('/osm-geometry') && response.status() === 200);
+    await page.locator('#version-select').selectOption('legacy');
+    await loadedGeometry;
+    assert.equal(geometryStarts, 2);
   } finally {
     await browser.close();
     await new Promise(resolve => server.close(resolve));

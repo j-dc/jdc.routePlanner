@@ -72,39 +72,38 @@ function Invoke-GeometryExtraction {
     $unidentifiable = [System.Collections.Generic.List[object]]::new()
     $selectedByRecord = [ordered]@{}
 
-    foreach ($record in $report.Results) {
-        if ($record.Status -ne 'valid') { continue }
-        if ($null -eq $record.Longitude -or $null -eq $record.Latitude) { continue }
-        foreach ($candidate in @($record.Candidates)) {
-            if ($candidate.GeometryIsValid -eq $true -and
-                $null -ne $candidate.Longitude -and $null -ne $candidate.Latitude -and
-                $candidate.Longitude -eq $record.Longitude -and $candidate.Latitude -eq $record.Latitude) {
-                $selectedByRecord[[long]$record.CsvRecordNumber] = [string]$candidate.CandidateId
-                break
-            }
-        }
-    }
-
     $suffix = if ($version -eq 'legacy') { '' } else { "-$version" }
     $reviewPath = Join-Path (Get-EnvironmentValue 'GEOMETRY_REVIEW_DIR' '/review') "address-review$suffix.json"
-    if (Test-Path -LiteralPath $reviewPath -PathType Leaf) {
-        $inputPath = Join-Path (Get-EnvironmentValue 'GEOMETRY_INPUT_DIR' '/input') "ritten$suffix.csv"
-        $review = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($reviewPath)) | ConvertFrom-Json -Depth 100
-        $fingerprint = Get-Sha256Hex ([byte[]]($reportBytes + [System.IO.File]::ReadAllBytes($inputPath)))
-        $reviewFingerprint = if (Test-HasValue $review 'sourceFingerprint') { [string]$review.sourceFingerprint } else { '' }
-        if ($reviewFingerprint.ToUpperInvariant() -eq $fingerprint) {
-            foreach ($record in @($review.records)) {
-                $recordNumber = [long]$record.csvRecordNumber
-                $selectedByRecord.Remove($recordNumber)
-                if ($record.decision -notin @('auto_accepted', 'accepted')) { continue }
-                $candidateId = $record.selectedCandidateId
-                $candidate = @($record.candidates) | Where-Object {
-                    $_.candidateId -eq $candidateId -and $_.geometryIsValid -eq $true -and
-                    $null -ne $_.latitude -and $null -ne $_.longitude
-                } | Select-Object -First 1
-                if ($null -ne $candidate) { $selectedByRecord[$recordNumber] = [string]$candidateId }
-            }
+    $inputPath = Join-Path (Get-EnvironmentValue 'GEOMETRY_INPUT_DIR' '/input') "ritten$suffix.csv"
+    $reviewBytes = [System.IO.File]::ReadAllBytes($reviewPath)
+    $review = [System.Text.Encoding]::UTF8.GetString($reviewBytes) | ConvertFrom-Json -Depth 100
+    $fingerprint = Get-Sha256Hex ([byte[]]($reportBytes + [System.IO.File]::ReadAllBytes($inputPath)))
+    if (-not (Test-HasValue $review 'sourceFingerprint') -or $review.sourceFingerprint -ine $fingerprint -or
+        -not (Test-HasValue $report 'TotalRecords') -or $report.TotalRecords -le 0 -or
+        @($report.Results).Count -ne $report.TotalRecords -or @($review.records).Count -ne $report.TotalRecords) {
+        throw [System.InvalidOperationException]::new('A complete review of the current addresses is required.')
+    }
+    $recordNumbers = [System.Collections.Generic.HashSet[long]]::new()
+    foreach ($record in @($report.Results)) {
+        if (-not $recordNumbers.Add([long]$record.CsvRecordNumber)) {
+            throw [System.InvalidOperationException]::new('The address report contains duplicate records.')
         }
+    }
+    foreach ($record in @($review.records)) {
+        $recordNumber = [long]$record.csvRecordNumber
+        if (-not $recordNumbers.Remove($recordNumber) -or $record.decision -notin @('auto_accepted', 'accepted')) {
+            throw [System.InvalidOperationException]::new('A complete review of the current addresses is required.')
+        }
+        $candidateId = $record.selectedCandidateId
+        $candidate = @($record.candidates) | Where-Object {
+            $_.candidateId -eq $candidateId -and $_.geometryIsValid -eq $true -and
+            $null -ne $_.latitude -and $null -ne $_.longitude -and
+            $_.latitude -eq $record.latitude -and $_.longitude -eq $record.longitude
+        } | Select-Object -First 1
+        if ([string]::IsNullOrWhiteSpace($candidateId) -or $null -eq $candidate) {
+            throw [System.InvalidOperationException]::new('Every address must have a confirmed location.')
+        }
+        $selectedByRecord[$recordNumber] = [string]$candidateId
     }
 
     foreach ($recordNumber in $selectedByRecord.Keys) {
@@ -212,6 +211,7 @@ function Invoke-GeometryExtraction {
         metadata = [ordered]@{
             version                  = $version
             sourceReportSha256       = Get-Sha256Hex $reportBytes
+            sourceReviewSha256       = Get-Sha256Hex $reviewBytes
             inputSha256              = if (Test-HasValue $report 'InputSha256') { $report.InputSha256 } else { $null }
             createdAtUtc             = [datetime]::UtcNow.ToString('o')
             hasStartLocation         = $null -ne $startLocation -and $null -ne $startLocation.Latitude -and $null -ne $startLocation.Longitude

@@ -16,6 +16,7 @@ let photonReady = true;
 let startCount = 0;
 let geometryState = 'idle';
 let geometryStartCount = 0;
+let geometryVersion;
 let matrixState = 'idle';
 let matrixInput;
 let routeState = 'idle';
@@ -452,22 +453,47 @@ test('route calculation rejects unknown versions and invalid inputs', async () =
   assert.equal(response.status, 409);
 });
 
-test('GeoJSON is available only for its current report', async () => {
-  const url = `${baseUrl}/api/versions/${secondVersion}/osm-geometry`;
+test('geometry requires a complete current review and matches its selected locations', async () => {
+  geometryVersion = (await (await upload(csv)).json()).id;
+  const url = `${baseUrl}/api/versions/${geometryVersion}/osm-geometry`;
+  const post = { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' };
+  await writeVersionFile(geometryVersion, 'address-check.json', JSON.stringify({
+    inputSha256: createHash('sha256').update(csv).digest('hex'),
+    totalRecords: 1,
+    results: [{ csvRecordNumber: 2, status: 'needs_review', candidates: [
+      { candidateId: 'N/1', geometryIsValid: true, latitude: 50, longitude: 3 }
+    ] }]
+  }));
+  assert.equal((await fetch(url, post)).status, 409);
+  assert.equal(geometryStartCount, 0);
+  const reviewUrl = `${baseUrl}/api/versions/${geometryVersion}/review/2`;
+  const decide = (decision, extra) => fetch(reviewUrl, {
+    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision, ...extra })
+  });
+  assert.equal((await decide('unresolved', { notes: 'Test' })).status, 200);
+  assert.equal((await fetch(url, post)).status, 409);
+  assert.equal((await decide('accepted', { candidateId: 'N/1' })).status, 200);
   assert.equal((await fetch(url)).status, 404);
-  const reportBytes = await readVersionFile(secondVersion, 'address-check.json');
+  const reportBytes = await readVersionFile(geometryVersion, 'address-check.json');
+  const reviewFile = `/review/address-review-${geometryVersion}.json`;
   const geometry = { type: 'FeatureCollection', features: [], metadata: {
     sourceReportSha256: createHash('sha256').update(reportBytes).digest('hex'),
+    sourceReviewSha256: createHash('sha256').update(await readFile(reviewFile)).digest('hex'),
   } };
-  await writeVersionFile(secondVersion, 'osm-geometry.geojson', JSON.stringify(geometry));
+  await writeVersionFile(geometryVersion, 'osm-geometry.geojson', JSON.stringify(geometry));
   const response = await fetch(url);
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type'), /application\/geo\+json/);
   assert.deepEqual(await response.json(), geometry);
-  geometry.metadata.sourceReportSha256 = 'BAD';
-  await writeVersionFile(secondVersion, 'osm-geometry.geojson', JSON.stringify(geometry));
+  assert.equal((await decide('accepted', { candidateId: 'N/1', notes: 'Gewijzigd' })).status, 200);
   assert.equal((await fetch(url)).status, 409);
-  await writeVersionFile(secondVersion, 'osm-geometry.geojson', '[]');
+  geometry.metadata.sourceReviewSha256 = createHash('sha256').update(await readFile(reviewFile)).digest('hex');
+  await writeVersionFile(geometryVersion, 'osm-geometry.geojson', JSON.stringify(geometry));
+  assert.equal((await fetch(url)).status, 200);
+  geometry.metadata.sourceReportSha256 = 'BAD';
+  await writeVersionFile(geometryVersion, 'osm-geometry.geojson', JSON.stringify(geometry));
+  assert.equal((await fetch(url)).status, 409);
+  await writeVersionFile(geometryVersion, 'osm-geometry.geojson', '[]');
   assert.equal((await fetch(url)).status, 409);
 });
 
@@ -520,7 +546,7 @@ test('address-check progress belongs to the active run and only the geocoding ph
 });
 
 test('geometry refresh validates version and origin and reports its status', async () => {
-  const url = `${baseUrl}/api/versions/${secondVersion}/osm-geometry`;
+  const url = `${baseUrl}/api/versions/${geometryVersion}/osm-geometry`;
   const request = { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' };
   assert.equal((await (await fetch(`${url}/status`)).json()).state, 'idle');
   assert.equal((await fetch(`${baseUrl}/api/versions/invalid/osm-geometry`, request)).status, 404);

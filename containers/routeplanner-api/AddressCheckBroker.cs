@@ -11,7 +11,6 @@ public static class AddressCheckBroker
     private const string RouteMapContainerName = "jdc-route-planner-render-route-maps-1";
     private const string JobFile = "/jobs/version";
     private const string GeometryVersionFile = "/jobs/geometry-version";
-    private const string GeometryJobFile = "/jobs/geometry.json";
     private const string GeometryRequestFile = "/jobs/geometry-request.json";
     private const string GeometryRefreshFile = "/jobs/geometry-refresh.json";
     private const string RouteMapVersionFile = "/jobs/route-map-version";
@@ -33,15 +32,18 @@ public static class AddressCheckBroker
             try
             {
                 var container = await InspectAsync(docker, ContainerName, "check-addresses", cancellationToken);
-                var geometry = await InspectAsync(docker, GeometryContainerName, "extract-osm-geometry", cancellationToken);
                 var selectedVersion = File.Exists(JobFile) ? await File.ReadAllTextAsync(JobFile, cancellationToken) : "";
-                var state = await GetStateAsync(container, geometry, selectedVersion, cancellationToken);
-                if (selectedVersion != version) return Results.Ok(new { state = state == "running" ? "busy" : "idle" });
+                var state = GetCheckState(container);
+                if (selectedVersion != version)
+                {
+                    var geometry = await InspectAsync(docker, GeometryContainerName, "extract-osm-geometry", cancellationToken);
+                    return Results.Ok(new { state = state == "running" || geometry.Running ? "busy" : "idle" });
+                }
                 if (state != "running") return Results.Ok(new { state });
                 var request = await ReadGeometryRequestAsync(cancellationToken);
-                var runId = container.Running && request?.Version == version && request.PreviousCheckStartedAt != container.StartedAt
+                var runId = request?.Version == version && request.PreviousCheckStartedAt != container.StartedAt
                     ? request.RunId : null;
-                return Results.Ok(new { state, phase = container.Running ? "geocoding" : "geometry", runId });
+                return Results.Ok(new { state, phase = "geocoding", runId });
             }
             catch (Exception exception) when (exception is HttpRequestException or IOException or JsonException or InvalidDataException or SocketException or UnauthorizedAccessException or TaskCanceledException)
             {
@@ -61,9 +63,8 @@ public static class AddressCheckBroker
             {
                 var container = await InspectAsync(docker, ContainerName, "check-addresses", cancellationToken);
                 var geometry = await InspectAsync(docker, GeometryContainerName, "extract-osm-geometry", cancellationToken);
-                var selectedVersion = File.Exists(JobFile) ? await File.ReadAllTextAsync(JobFile, cancellationToken) : "";
-                if (await GetStateAsync(container, geometry, selectedVersion, cancellationToken) == "running")
-                    return Results.Conflict(new { detail = "An address check is already running." });
+                if (container.Running || geometry.Running)
+                    return Results.Conflict(new { detail = "An address check or geometry extraction is already running." });
                 var temporaryPath = $"{JobFile}.{Guid.NewGuid():N}.tmp";
                 try
                 {
@@ -96,10 +97,9 @@ public static class AddressCheckBroker
             {
                 var check = await InspectAsync(docker, ContainerName, "check-addresses", cancellationToken);
                 var geometry = await InspectAsync(docker, GeometryContainerName, "extract-osm-geometry", cancellationToken);
-                var selectedVersion = File.Exists(JobFile) ? await File.ReadAllTextAsync(JobFile, cancellationToken) : "";
                 var geometryVersion = File.Exists(GeometryVersionFile) ? await File.ReadAllTextAsync(GeometryVersionFile, cancellationToken) : "";
                 if (geometry.Running) return Results.Ok(new { state = geometryVersion == version ? "running" : "busy" });
-                if (await GetStateAsync(check, geometry, selectedVersion, cancellationToken) == "running") return Results.Ok(new { state = "busy" });
+                if (check.Running) return Results.Ok(new { state = "busy" });
                 var refresh = await ReadGeometryRefreshAsync(cancellationToken);
                 if (refresh?.Version != version || geometryVersion != version) return Results.Ok(new { state = "idle" });
                 return Results.Ok(new { state = geometry.StartedAt != refresh.PreviousGeometryStartedAt && geometry.Started && geometry.ExitCode == 0 ? "completed" : "failed" });
@@ -121,12 +121,8 @@ public static class AddressCheckBroker
             {
                 var check = await InspectAsync(docker, ContainerName, "check-addresses", cancellationToken);
                 var geometry = await InspectAsync(docker, GeometryContainerName, "extract-osm-geometry", cancellationToken);
-                var selectedVersion = File.Exists(JobFile) ? await File.ReadAllTextAsync(JobFile, cancellationToken) : "";
-                var currentState = await GetStateAsync(check, geometry, selectedVersion, cancellationToken);
-                if (currentState == "running") return Results.Conflict(new { detail = "An address check or geometry extraction is already running." });
-                var job = await ReadGeometryJobAsync(cancellationToken);
-                if (job?.Version == selectedVersion && job.CheckStartedAt == check.StartedAt && job.Result is null)
-                    await WriteAtomicallyAsync(GeometryJobFile, job with { Result = currentState }, cancellationToken);
+                if (check.Running || geometry.Running)
+                    return Results.Conflict(new { detail = "An address check or geometry extraction is already running." });
                 await WriteTextAtomicallyAsync(GeometryVersionFile, version, cancellationToken);
                 await WriteAtomicallyAsync(GeometryRefreshFile, new GeometryRefresh(version, geometry.StartedAt), cancellationToken);
                 using var response = await docker.PostAsync($"/containers/{geometry.Id}/start", null, cancellationToken);
@@ -182,9 +178,7 @@ public static class AddressCheckBroker
             }
             finally { Gate.Release(); }
         });
-        var monitor = MonitorAsync(docker, app.Lifetime.ApplicationStopping);
         await app.RunAsync();
-        await monitor;
     }
 
     private static HttpClient CreateDockerClient()
@@ -209,79 +203,8 @@ public static class AddressCheckBroker
         return new HttpClient(handler) { BaseAddress = new Uri("http://docker"), Timeout = TimeSpan.FromSeconds(10) };
     }
 
-    private static async Task MonitorAsync(HttpClient docker, CancellationToken cancellationToken)
-    {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
-        try
-        {
-            do
-            {
-                await Gate.WaitAsync(cancellationToken);
-                try
-                {
-                    var check = await InspectAsync(docker, ContainerName, "check-addresses", cancellationToken);
-                    if (!check.Started || check.ExitCode is not (0 or 2) || !File.Exists(JobFile)) continue;
-                    var version = await File.ReadAllTextAsync(JobFile, cancellationToken);
-                    if (!InputCsvStore.IsVersion(version)) continue;
-                    var request = await ReadGeometryRequestAsync(cancellationToken);
-                    if (request?.Version != version || request.PreviousCheckStartedAt == check.StartedAt) continue;
-                    var geometry = await InspectAsync(docker, GeometryContainerName, "extract-osm-geometry", cancellationToken);
-                    var job = await ReadGeometryJobAsync(cancellationToken);
-                    if (geometry.Running) continue;
-                    if (job?.Version == version && job.CheckStartedAt == check.StartedAt)
-                    {
-                        if (job.Result is null && geometry.Started && geometry.StartedAt != job.PreviousGeometryStartedAt)
-                            await WriteAtomicallyAsync(GeometryJobFile, job with { Result = geometry.ExitCode == 0 ? "completed" : "failed" }, cancellationToken);
-                        continue;
-                    }
-                    await WriteTextAtomicallyAsync(GeometryVersionFile, version, cancellationToken);
-                    await WriteAtomicallyAsync(GeometryJobFile, new GeometryJob(version, check.StartedAt, geometry.StartedAt), cancellationToken);
-                    using var response = await docker.PostAsync($"/containers/{geometry.Id}/start", null, cancellationToken);
-                    response.EnsureSuccessStatusCode();
-                }
-                catch (Exception exception) when (exception is HttpRequestException or IOException or JsonException or InvalidDataException or SocketException or UnauthorizedAccessException or TaskCanceledException)
-                {
-                }
-                finally
-                {
-                    Gate.Release();
-                }
-            } while (await timer.WaitForNextTickAsync(cancellationToken));
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-        }
-    }
-
-    private static async Task<string> GetStateAsync(ContainerState check, ContainerState geometry, string version, CancellationToken cancellationToken)
-    {
-        if (check.Running || geometry.Running) return "running";
-        if (!check.Started) return "idle";
-        if (check.ExitCode is not (0 or 2)) return "failed";
-        var request = await ReadGeometryRequestAsync(cancellationToken);
-        if (request?.Version != version) return "completed";
-        if (request.PreviousCheckStartedAt == check.StartedAt) return "failed";
-        var job = await ReadGeometryJobAsync(cancellationToken);
-        if (job?.Version != version || job.CheckStartedAt != check.StartedAt) return "running";
-        if (job.Result is not null)
-        {
-            var refresh = await ReadGeometryRefreshAsync(cancellationToken);
-            var geometryVersion = File.Exists(GeometryVersionFile) ? await File.ReadAllTextAsync(GeometryVersionFile, cancellationToken) : "";
-            if (refresh?.Version == version && geometryVersion == version && geometry.StartedAt != refresh.PreviousGeometryStartedAt && geometry.Started && geometry.ExitCode == 0)
-                return "completed";
-            return job.Result;
-        }
-        if (geometry.StartedAt == job.PreviousGeometryStartedAt) return "failed";
-        var result = geometry.Started && geometry.ExitCode == 0 ? "completed" : "failed";
-        if (geometry.Started) await WriteAtomicallyAsync(GeometryJobFile, job with { Result = result }, cancellationToken);
-        return result;
-    }
-
-    private static async Task<GeometryJob?> ReadGeometryJobAsync(CancellationToken cancellationToken)
-    {
-        if (!File.Exists(GeometryJobFile)) return null;
-        return JsonSerializer.Deserialize<GeometryJob>(await File.ReadAllTextAsync(GeometryJobFile, cancellationToken));
-    }
+    private static string GetCheckState(ContainerState check) =>
+        check.Running ? "running" : !check.Started ? "idle" : check.ExitCode is 0 or 2 ? "completed" : "failed";
 
     private static async Task<GeometryRequest?> ReadGeometryRequestAsync(CancellationToken cancellationToken)
     {
@@ -335,7 +258,6 @@ public static class AddressCheckBroker
     }
 
     private sealed record ContainerState(string Id, bool Running, bool Started, int ExitCode, string StartedAt);
-    private sealed record GeometryJob(string Version, string CheckStartedAt, string PreviousGeometryStartedAt, string? Result = null);
     private sealed record GeometryRequest(string Version, string PreviousCheckStartedAt, string? RunId = null);
     private sealed record GeometryRefresh(string Version, string PreviousGeometryStartedAt);
     private sealed record RouteMapJob(string Version, string PreviousStartedAt);

@@ -124,6 +124,7 @@ export class RouteMapComponent implements AfterViewInit, OnChanges, OnDestroy {
   @Input() locations: MapLocation[] = [];
   @Input() missingCount = 0;
   @Input() routeAvailable = false;
+  @Input() geometryPreparing = false;
   @ViewChild('mapTarget') private mapTarget!: ElementRef<HTMLElement>;
 
   selectedLocations: MapLocation[] = [];
@@ -218,6 +219,10 @@ export class RouteMapComponent implements AfterViewInit, OnChanges, OnDestroy {
 
   ngOnChanges(changes: SimpleChanges): void {
     if (this.map) {
+      if (changes['geometryPreparing'] && !this.geometryPreparing) {
+        this.loadGeometry();
+        this.checkGeometryStatus(true);
+      }
       if (changes['locations']) {
         this.updateLocations();
         this.updateGeometry();

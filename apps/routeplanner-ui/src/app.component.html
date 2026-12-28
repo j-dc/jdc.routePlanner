@@ -154,6 +154,8 @@
 
   <div class="notice error-notice" *ngIf="errorMessage" role="alert">{{ errorMessage }}</div>
   <div class="notice error-notice" *ngIf="checkStatusError" role="alert">{{ checkStatusError }}</div>
+  <div class="notice error-notice" *ngIf="geometryError" role="alert">{{ geometryError }} <button type="button" (click)="retryGeometryPreparation()">Opnieuw proberen</button></div>
+  <section class="check-state" *ngIf="geometryPreparing" role="status">Lokale geometrie wordt verwerkt...</section>
 
   <section class="check-state" *ngIf="checkRunning" role="status">
     <span *ngIf="checkPhase === 'geometry'; else addressCheckProgress">Adrescontrole voltooid. Lokale geometrie wordt verwerkt...</span>
@@ -300,6 +302,6 @@
   </section>
   </ng-container>
 
-  <app-route-map *ngIf="step === 'routes' && routeSetupComplete" [version]="selectedVersion" [locations]="mapLocations" [missingCount]="missingMapLocations" [routeAvailable]="routeAvailable"></app-route-map>
+  <app-route-map *ngIf="step === 'routes' && routeSetupComplete" [version]="selectedVersion" [locations]="mapLocations" [missingCount]="missingMapLocations" [routeAvailable]="routeAvailable" [geometryPreparing]="geometryPreparing"></app-route-map>
   <app-version-settings *ngIf="step === 'routes'" [version]="selectedVersion" [deliveryCount]="document?.totalRecords ?? 0" (setupCompleteChange)="routeSetupComplete = $event" (routeAvailabilityChange)="routeAvailable = $event"></app-version-settings>
 </main>

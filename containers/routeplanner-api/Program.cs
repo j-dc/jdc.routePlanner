@@ -48,6 +48,8 @@ var outputDirectory = Path.GetDirectoryName(Path.GetFullPath(reportPath))!;
 string GetVersionFilePath(string version, string fileName) => OutputPaths.FilePath(outputDirectory, version, fileName);
 var inputCsvPath = builder.Configuration["Review:InputCsvPath"] ?? "/input/ritten.csv";
 var reviewPath = builder.Configuration["Review:ReviewFilePath"] ?? "/review/address-review.json";
+string GetReviewFilePath(string version) => version == "legacy" ? reviewPath
+    : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reviewPath))!, $"address-review-{version}.json");
 var photonApiBaseUrl = builder.Configuration["Review:PhotonApiBaseUrl"] ?? "http://photon:2322/api/";
 var brokerUrl = builder.Configuration["AddressCheck:BrokerUrl"] ?? "http://address-check-broker:8081/";
 var photonStatusUrl = builder.Configuration["AddressCheck:PhotonStatusUrl"] ?? "http://photon:2322/status";
@@ -68,7 +70,7 @@ ReviewStore? GetReviewStore(string version)
     return reviewStores.GetOrAdd(version, key => new ReviewStore(
         GetVersionFilePath(key, "address-check.json"),
         InputCsvStore.InputPath(inputCsvPath, key),
-        key == "legacy" ? reviewPath : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reviewPath))!, $"address-review-{key}.json"),
+        GetReviewFilePath(key),
         app.Services.GetRequiredService<HttpClient>(),
         photonApiBaseUrl));
 }
@@ -198,6 +200,7 @@ async Task<JsonElement> ReadOsmGeometryAsync(string version, CancellationToken c
     var selectedReport = GetVersionFilePath(version, "address-check.json");
     var geometryPath = GetVersionFilePath(version, "osm-geometry.geojson");
     var reportBytes = await File.ReadAllBytesAsync(selectedReport, cancellationToken);
+    var reviewBytes = await File.ReadAllBytesAsync(GetReviewFilePath(version), cancellationToken);
     using var geometry = JsonDocument.Parse(await File.ReadAllBytesAsync(geometryPath, cancellationToken));
     var root = geometry.RootElement;
     if (root.ValueKind != JsonValueKind.Object ||
@@ -205,8 +208,10 @@ async Task<JsonElement> ReadOsmGeometryAsync(string version, CancellationToken c
         !root.TryGetProperty("features", out var features) || features.ValueKind != JsonValueKind.Array ||
         !root.TryGetProperty("metadata", out var metadata) || metadata.ValueKind != JsonValueKind.Object ||
         !metadata.TryGetProperty("sourceReportSha256", out var sourceHash) || sourceHash.ValueKind != JsonValueKind.String ||
-        !string.Equals(sourceHash.GetString(), Convert.ToHexString(SHA256.HashData(reportBytes)), StringComparison.OrdinalIgnoreCase))
-        throw new InvalidDataException("De OSM-geometrie past niet bij het huidige geocodingrapport.");
+        !string.Equals(sourceHash.GetString(), Convert.ToHexString(SHA256.HashData(reportBytes)), StringComparison.OrdinalIgnoreCase) ||
+        !metadata.TryGetProperty("sourceReviewSha256", out var reviewHash) || reviewHash.ValueKind != JsonValueKind.String ||
+        !string.Equals(reviewHash.GetString(), Convert.ToHexString(SHA256.HashData(reviewBytes)), StringComparison.OrdinalIgnoreCase))
+        throw new InvalidDataException("De OSM-geometrie past niet bij de huidige adrescontrole.");
     return root.Clone();
 }
 
@@ -745,7 +750,8 @@ app.MapGet("/api/versions/{version}/osm-geometry", async (string version, Cancel
     if (store is null) return Results.NotFound();
     try
     {
-        await store.GetAsync(cancellationToken);
+        if (!(await store.GetAsync(cancellationToken)).ReadyForNextStep)
+            return Results.Problem("Bevestig eerst voor alle adressen een locatie.", statusCode: 409);
         return Results.Content((await ReadOsmGeometryAsync(version, cancellationToken)).GetRawText(), "application/geo+json");
     }
     catch (FileNotFoundException)
@@ -786,7 +792,8 @@ app.MapPost("/api/versions/{version}/osm-geometry", async (string version, HttpR
         return Results.Problem("Invalid request origin or content type.", statusCode: 403);
     try
     {
-        await store.GetAsync(cancellationToken);
+        if (!(await store.GetAsync(cancellationToken)).ReadyForNextStep)
+            return Results.Problem("Bevestig eerst voor alle adressen een locatie.", statusCode: 409);
         using var response = await client.PostAsync(new Uri(new Uri(brokerUrl), $"geometry/start/{Uri.EscapeDataString(version)}"), null, cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
             return Results.Conflict(new { detail = "Er loopt al een adrescontrole of geometrie-extractie." });
