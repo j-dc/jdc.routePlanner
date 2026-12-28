@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { after, before, test } from 'node:test';
 
@@ -16,6 +16,9 @@ let photonReady = true;
 let startCount = 0;
 let geometryState = 'idle';
 let geometryStartCount = 0;
+let geometryStatusAvailable = true;
+let geometryStatusGate = null;
+let geometryStatusEntered = null;
 let geometryVersion;
 let matrixState = 'idle';
 let matrixInput;
@@ -23,6 +26,7 @@ let routeState = 'idle';
 let routeInput;
 let geometryAvailable = true;
 let pdfVersion;
+let pdfState = 'idle';
 let routeMapState = 'idle';
 let routeMapVersion;
 async function writeVersionFile(version, name, data) {
@@ -74,7 +78,7 @@ const services = createServer(async (request, response) => {
     response.writeHead(202);
     return response.end(JSON.stringify({ state: routeState }));
   }
-  if (request.url.startsWith('/pdf/status/')) return response.end(JSON.stringify({ state: 'idle' }));
+  if (request.url.startsWith('/pdf/status/')) return response.end(JSON.stringify({ state: pdfState }));
   if (request.url === '/pdf/start') {
     if (!request.headers['content-length']) {
       response.writeHead(411);
@@ -86,7 +90,14 @@ const services = createServer(async (request, response) => {
     response.writeHead(202);
     return response.end(JSON.stringify({ state: 'running' }));
   }
-  if (request.url.startsWith('/geometry/status/')) return response.end(JSON.stringify({ state: geometryState }));
+  if (request.url.startsWith('/geometry/status/')) {
+    if (!geometryStatusAvailable) { response.writeHead(503); return response.end('{}'); }
+    if (geometryStatusGate) {
+      geometryStatusEntered?.();
+      await geometryStatusGate;
+    }
+    return response.end(JSON.stringify({ state: geometryState }));
+  }
   if (request.url.startsWith('/geometry/start/')) {
     if (geometryState === 'running') {
       response.writeHead(409);
@@ -558,4 +569,100 @@ test('geometry refresh validates version and origin and reports its status', asy
   assert.equal((await (await fetch(`${url}/status`)).json()).state, 'running');
   assert.equal((await fetch(url, request)).status, 409);
   assert.equal(geometryStartCount, 1);
+});
+
+test('planning summaries and confirmed deletion are scoped and reject active or unavailable jobs', async () => {
+  const version = (await (await upload(csv, 'text/csv', 'Te verwijderen')).json()).id;
+  const other = (await (await upload(csv, 'text/csv', 'Te verwijderen Extra')).json()).id;
+  const root = `${baseUrl}/api/versions/${encodeURIComponent(version)}`;
+  const remove = () => fetch(root, { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.deepEqual(await (await fetch(`${root}/summary`)).json(), {
+    id: version, deliveries: 1, hasReview: false, accepted: null, pending: null, unresolved: null
+  });
+  await writeVersionFile(version, 'address-check.json', JSON.stringify({
+    inputSha256: createHash('sha256').update(csv).digest('hex'),
+    totalRecords: 1, results: [{ csvRecordNumber: 2, status: 'needs_review', candidates: [] }]
+  }));
+  assert.deepEqual(await (await fetch(`${root}/summary`)).json(), {
+    id: version, deliveries: 1, hasReview: true, accepted: 0, pending: 1, unresolved: 0
+  });
+  await writeVersionFile(other, 'keep.txt', 'keep');
+  await mkdir(`/source/${version}/route-maps`, { recursive: true });
+  await writeFile(`/source/${version}/route-maps/test.png`, 'synthetic');
+  await mkdir('/review/archive', { recursive: true });
+  const archive = `/review/archive/address-review-${version}-20260101T123456789Z-${'a'.repeat(32)}.json`;
+  const otherArchive = `/review/archive/address-review-${other}-20260101T123456789Z-${'b'.repeat(32)}.json`;
+  await writeFile(archive, '{}');
+  await writeFile(otherArchive, '{}');
+  assert.equal((await fetch(root, { method: 'DELETE' })).status, 403);
+  assert.equal((await fetch(root, { method: 'DELETE', headers: { 'content-type': 'application/json', origin: 'https://other.example' }, body: '{}' })).status, 403);
+  brokerState = 'idle'; geometryState = 'idle'; matrixState = 'idle'; routeState = 'idle'; routeMapState = 'idle'; pdfState = 'idle';
+  for (const setRunning of [
+    () => { brokerState = 'running'; }, () => { geometryState = 'running'; },
+    () => { matrixState = 'running'; }, () => { routeState = 'running'; },
+    () => { routeMapState = 'running'; }, () => { pdfState = 'running'; }
+  ]) {
+    setRunning();
+    assert.equal((await remove()).status, 409);
+    assert.equal(await readFile(`/input/ritten-${version}.csv`, 'utf8'), csv);
+    brokerState = 'idle'; geometryState = 'idle'; matrixState = 'idle'; routeState = 'idle'; routeMapState = 'idle'; pdfState = 'idle';
+  }
+  geometryStatusAvailable = false;
+  assert.equal((await remove()).status, 503);
+  geometryStatusAvailable = true;
+
+  let releaseStatus;
+  let enteredStatus;
+  geometryStatusGate = new Promise(resolve => { releaseStatus = resolve; });
+  const entered = new Promise(resolve => { enteredStatus = resolve; });
+  geometryStatusEntered = enteredStatus;
+  const deleting = remove();
+  await entered;
+  const previousStarts = startCount;
+  const starting = fetch(`${root}/address-check`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  releaseStatus();
+  assert.equal((await deleting).status, 204);
+  assert.equal((await starting).status, 404);
+  assert.equal(startCount, previousStarts);
+  geometryStatusGate = null;
+  geometryStatusEntered = null;
+  assert.equal((await fetch(root)).status, 404);
+  await assert.rejects(readFile(`/input/ritten-${version}.csv`), { code: 'ENOENT' });
+  await assert.rejects(readFile(`/source/${version}/route-maps/test.png`), { code: 'ENOENT' });
+  await assert.rejects(readFile(`/review/address-review-${version}.json`), { code: 'ENOENT' });
+  await assert.rejects(readFile(archive), { code: 'ENOENT' });
+  assert.equal(await readFile(`/source/${other}/keep.txt`, 'utf8'), 'keep');
+  assert.equal(await readFile(otherArchive, 'utf8'), '{}');
+  assert.equal((await remove()).status, 404);
+});
+
+test('deletion handles legacy data and never follows output directory links', async () => {
+  brokerState = 'idle'; geometryState = 'idle'; matrixState = 'idle'; routeState = 'idle'; routeMapState = 'idle'; pdfState = 'idle';
+  const remove = version => fetch(`${baseUrl}/api/versions/${version}`, {
+    method: 'DELETE', headers: { 'content-type': 'application/json' }, body: '{}'
+  });
+  await writeFile('/input/ritten.csv', csv);
+  await writeVersionFile('legacy', 'result.txt', 'legacy');
+  await writeFile('/review/address-review.json', '{}');
+  const legacyArchive = `/review/archive/address-review-20260101T123456789Z-${'c'.repeat(32)}.json`;
+  await writeFile(legacyArchive, '{}');
+  assert.equal((await remove('legacy')).status, 204);
+  await assert.rejects(readFile('/input/ritten.csv'), { code: 'ENOENT' });
+  await assert.rejects(readFile('/review/address-review.json'), { code: 'ENOENT' });
+  await assert.rejects(readFile(legacyArchive), { code: 'ENOENT' });
+
+  const target = '/source/link-target';
+  await mkdir(target, { recursive: true });
+  await writeFile(`${target}/keep.txt`, 'keep');
+  const linked = (await (await upload(csv, 'text/csv', 'Koppeling')).json()).id;
+  await symlink(target, `/source/${linked}`, 'dir');
+  assert.equal((await remove(linked)).status, 409);
+  assert.equal(await readFile(`/input/ritten-${linked}.csv`, 'utf8'), csv);
+  assert.equal(await readFile(`${target}/keep.txt`, 'utf8'), 'keep');
+
+  const nested = (await (await upload(csv, 'text/csv', 'Geneste koppeling')).json()).id;
+  await mkdir(`/source/${nested}`);
+  await symlink(target, `/source/${nested}/link`, 'dir');
+  assert.equal((await remove(nested)).status, 204);
+  assert.equal(await readFile(`${target}/keep.txt`, 'utf8'), 'keep');
 });

@@ -14,6 +14,13 @@ h1 { margin-bottom: 0; font-size: 21px; line-height: 1.15; }
 .version-bar select { min-width: 220px; max-width: 100%; min-height: 38px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--ink); font-size: 13px; }
 .version-key { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .version-summary { margin: 20px 0; color: var(--muted); font-size: 13px; }
+.planning-management { margin-top: 20px; }
+.planning-list { display: grid; gap: 12px; padding: 0; list-style: none; }
+.planning-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 6px; }
+.planning-list p { margin: 6px 0 0; font-size: 13px; }
+.planning-list .planning-error { color: var(--red); }
+.planning-actions, .planning-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.planning-confirm p { flex-basis: 100%; }
 .next-step-button { min-height: 40px; padding: 0 15px; border-radius: 5px; font-size: 13px; font-weight: 750; }
 .next-step-button:disabled { cursor: not-allowed; opacity: 0.55; }
 .route-action { display: flex; justify-content: flex-end; margin: -6px 0 16px; }

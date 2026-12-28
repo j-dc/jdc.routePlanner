@@ -5,6 +5,10 @@ public sealed record AddressCheckStatus(string State, string? Phase = null, stri
 
 public sealed record AddressCheckProgress(string? RunId, int? Completed, int? Total);
 
+/// <summary>Overview of a saved route planning and its address review.</summary>
+public sealed record PlanningSummaryResponse(
+    string Id, int Deliveries, bool HasReview, int? Accepted, int? Pending, int? Unresolved);
+
 /// <summary>Validated snapshot for a capacity-constrained route calculation.</summary>
 public sealed record RouteCalculationInput(
     string Version, string MatrixSha256, string InputSha256, int DriverCount,

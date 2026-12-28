@@ -198,6 +198,62 @@ test('CSV field selection validates and optionally defaults invalid package coun
   }
 });
 
+test('planning management shows summaries and confirms deletion without affecting other plans', async () => {
+  await new Promise(resolve => server.listen(18090, '127.0.0.1', resolve));
+  const browser = await chromium.launch({ executablePath: '/usr/bin/chromium-browser', args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    const versions = ['Actief', 'Oud'];
+    let attempts = 0;
+    await page.route('https://routing-api.localtest.me/**', route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      const reply = (status, body) => route.fulfill({ status, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(body) });
+      if (path === '/api/versions') return reply(200, versions);
+      if (path.endsWith('/address-check')) return reply(200, { state: 'completed' });
+      if (path.endsWith('/review')) return reply(200, { totalRecords: 3, pendingCount: 1, acceptedCount: 1, unresolvedCount: 1, readyForNextStep: false, records: [] });
+      if (path.endsWith('/summary')) return reply(200, path.includes('/Actief/')
+        ? { id: 'Actief', deliveries: 3, hasReview: true, accepted: 1, pending: 1, unresolved: 1 }
+        : { id: 'Oud', deliveries: 5, hasReview: false, accepted: null, pending: null, unresolved: null });
+      if (request.method() === 'DELETE' && path.endsWith('/Actief')) {
+        attempts++;
+        if (attempts === 1) return reply(409, { detail: 'Deze planning wordt nog verwerkt.' });
+        return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' } });
+      }
+      return reply(404, {});
+    });
+    await page.goto('http://127.0.0.1:18090/');
+    await page.locator('#version-select').selectOption('Actief');
+    await page.getByText('Alle adressen moeten bevestigd zijn om door te gaan').waitFor();
+    await page.getByRole('button', { name: 'Beheer routeplanningen' }).click();
+    await page.getByRole('heading', { name: 'Routeplanningen beheren' }).waitFor();
+    const active = page.locator('.planning-list li').filter({ hasText: 'Actief' });
+    const old = page.locator('.planning-list li').filter({ hasText: 'Oud' });
+    await active.getByText('3 leveringen', { exact: false }).waitFor();
+    assert.match(await active.textContent(), /1 bevestigd.*1 open.*1 onopgelost/);
+    await old.getByText('Nog geen adrescontrole').waitFor();
+    await active.getByRole('button', { name: 'Verwijder', exact: true }).click();
+    await active.getByRole('button', { name: 'Annuleren' }).click();
+    assert.equal(attempts, 0);
+    await active.getByRole('button', { name: 'Verwijder', exact: true }).click();
+    assert.match(await active.textContent(), /definitief verwijderd/);
+    await active.getByRole('button', { name: 'Definitief verwijderen' }).click();
+    await page.getByText('Deze planning wordt nog verwerkt.').waitFor();
+    assert.equal(await active.count(), 1);
+    await active.getByRole('button', { name: 'Definitief verwijderen' }).click();
+    await active.waitFor({ state: 'detached' });
+    assert.equal(attempts, 2);
+    assert.equal(await old.count(), 1);
+    await page.getByRole('button', { name: 'Terug naar planning' }).click();
+    assert.equal(await page.locator('#version-select').inputValue(), '');
+    assert.equal(await page.locator('#version-select option[value="Actief"]').count(), 0);
+    assert.equal(await page.locator('#version-select option[value="Oud"]').count(), 1);
+  } finally {
+    await browser.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 test('missing address checks start automatically without repeating failed or completed checks', async () => {
   await new Promise(resolve => server.listen(18090, '127.0.0.1', resolve));
   const browser = await chromium.launch({ executablePath: '/usr/bin/chromium-browser', args: ['--no-sandbox'] });

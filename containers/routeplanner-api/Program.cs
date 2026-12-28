@@ -59,7 +59,22 @@ var pdfWorkerUrl = builder.Configuration["DriverPdf:WorkerUrl"] ?? "http://drive
 builder.Services.AddSingleton(new HttpClient { Timeout = TimeSpan.FromSeconds(15) });
 
 var app = builder.Build();
+app.UseRouting();
 app.UseCors("routeplanner-ui");
+var versionGates = new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.Ordinal);
+app.Use(async (context, next) =>
+{
+    var version = context.Request.RouteValues["version"] as string;
+    if (version is null || !InputCsvStore.VersionExists(inputCsvPath, version))
+    {
+        await next(context);
+        return;
+    }
+    var gate = versionGates.GetOrAdd(version, _ => new SemaphoreSlim(1, 1));
+    await gate.WaitAsync(context.RequestAborted);
+    try { await next(context); }
+    finally { gate.Release(); }
+});
 bool HasAllowedJsonOrigin(HttpRequest request) =>
     request.HasJsonContentType() &&
     (request.Headers.Origin.Count == 0 || trustedUiOrigins.Contains(request.Headers.Origin.ToString(), StringComparer.Ordinal));
@@ -313,6 +328,106 @@ app.MapGet("/api/versions/{version}", (string version) =>
     InputCsvStore.VersionExists(inputCsvPath, version)
         ? Results.Ok(new { id = version })
         : Results.NotFound());
+
+app.MapGet("/api/versions/{version}/summary", async (string version, CancellationToken cancellationToken) =>
+{
+    var store = GetReviewStore(version);
+    if (store is null) return Results.NotFound();
+    try
+    {
+        var (_, deliveries, _) = await InputCsvStore.ReadDeliveriesAsync(InputCsvStore.InputPath(inputCsvPath, version), int.MaxValue, cancellationToken);
+        if (!File.Exists(GetVersionFilePath(version, "address-check.json")))
+            return Results.Ok(new PlanningSummaryResponse(version, deliveries.Count, false, null, null, null));
+        var review = await store.GetAsync(cancellationToken);
+        return Results.Ok(new PlanningSummaryResponse(version, deliveries.Count, true,
+            review.AcceptedCount, review.PendingCount, review.UnresolvedCount));
+    }
+    catch (Exception exception) when (exception is FileNotFoundException or InvalidDataException or JsonException)
+    {
+        return Results.Problem("Het overzicht van deze planning is niet beschikbaar. Controleer de invoer en adrescontrole.", statusCode: 409);
+    }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+    {
+        return Results.Problem("Het overzicht van deze planning kan niet worden gelezen.", statusCode: 503);
+    }
+})
+.WithName("GetPlanningSummary")
+.WithSummary("Bekijk een kort overzicht van een routeplanning")
+.Produces<PlanningSummaryResponse>()
+.ProducesProblem(StatusCodes.Status409Conflict)
+.ProducesProblem(StatusCodes.Status503ServiceUnavailable)
+.Produces(StatusCodes.Status404NotFound);
+
+app.MapDelete("/api/versions/{version}", async (string version, HttpRequest request, HttpClient client, CancellationToken cancellationToken) =>
+{
+    if (!InputCsvStore.VersionExists(inputCsvPath, version)) return Results.NotFound();
+    if (!HasAllowedJsonOrigin(request))
+        return Results.Problem("Invalid request origin or content type.", statusCode: 403);
+    try
+    {
+        var escaped = Uri.EscapeDataString(version);
+        var statuses = new[]
+        {
+            new Uri(new Uri(brokerUrl), $"status/{escaped}"),
+            new Uri(new Uri(brokerUrl), $"geometry/status/{escaped}"),
+            new Uri(new Uri(brokerUrl), $"route-maps/status/{escaped}"),
+            new Uri(new Uri(matrixWorkerUrl), $"status/{escaped}"),
+            new Uri(new Uri(routeWorkerUrl), $"status/{escaped}"),
+            new Uri(new Uri(pdfWorkerUrl), $"status/{escaped}")
+        };
+        foreach (var uri in statuses)
+        {
+            using var response = await client.GetAsync(uri, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+                return Results.Problem("De taakstatus is niet beschikbaar; de planning is niet verwijderd.", statusCode: 503);
+            var status = await response.Content.ReadFromJsonAsync<AddressCheckStatus>(cancellationToken);
+            if (status?.State == "running")
+                return Results.Problem("Deze planning wordt nog verwerkt en kan nu niet worden verwijderd.", statusCode: 409);
+            if (status?.State is not ("idle" or "busy" or "completed" or "failed" or "stale"))
+                return Results.Problem("De taakstatus is ongeldig; de planning is niet verwijderd.", statusCode: 503);
+        }
+
+        var versionDirectory = OutputPaths.VersionDirectory(outputDirectory, version);
+        if (Directory.Exists(versionDirectory))
+        {
+            if ((File.GetAttributes(versionDirectory) & FileAttributes.ReparsePoint) != 0)
+                return Results.Problem("De uitvoermap is een koppeling en kan niet veilig worden verwijderd.", statusCode: 409);
+            Directory.Delete(versionDirectory, recursive: true);
+        }
+        var currentReview = GetReviewFilePath(version);
+        var archiveDirectory = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reviewPath))!, "archive");
+        if (Directory.Exists(archiveDirectory))
+        {
+            var prefix = Path.GetFileNameWithoutExtension(currentReview);
+            var archivePattern = $@"\A{System.Text.RegularExpressions.Regex.Escape(prefix)}-[0-9]{{8}}T[0-9]{{9}}Z-[0-9a-f]{{32}}\.json\z";
+            foreach (var path in Directory.EnumerateFiles(archiveDirectory))
+                if (System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(path), archivePattern))
+                    File.Delete(path);
+        }
+        File.Delete(currentReview);
+        File.Delete(InputCsvStore.InputPath(inputCsvPath, version));
+        reviewStores.TryRemove(version, out _);
+        settingsStores.TryRemove(version, out _);
+        return Results.NoContent();
+    }
+    catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException)
+    {
+        return Results.Problem("De taakstatus is niet beschikbaar; de planning is niet verwijderd.", statusCode: 503);
+    }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+    {
+        app.Logger.LogWarning("Planning kon niet volledig worden verwijderd ({ErrorType}).", exception.GetType().Name);
+        return Results.Problem("Verwijderen is niet voltooid; sommige bestanden zijn mogelijk al verwijderd. Probeer opnieuw.", statusCode: 500);
+    }
+})
+.WithName("DeletePlanning")
+.WithSummary("Verwijder een routeplanning en de bijbehorende gegevens")
+.Produces(StatusCodes.Status204NoContent)
+.ProducesProblem(StatusCodes.Status403Forbidden)
+.ProducesProblem(StatusCodes.Status409Conflict)
+.ProducesProblem(StatusCodes.Status500InternalServerError)
+.ProducesProblem(StatusCodes.Status503ServiceUnavailable)
+.Produces(StatusCodes.Status404NotFound);
 
 app.MapGet("/api/versions/{version}/matrix-calculation", async (string version, HttpClient client, CancellationToken cancellationToken) =>
 {

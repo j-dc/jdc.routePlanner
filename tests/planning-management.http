@@ -1,0 +1,11 @@
+@api = https://routing-api.localtest.me
+@version = Voorbeeldplanning
+
+### Overzicht van een bestaande planning
+GET {{api}}/api/versions/{{version}}/summary
+
+### Verwijder een planning en haar gegevens na bevestiging
+DELETE {{api}}/api/versions/{{version}}
+Content-Type: application/json
+
+{}

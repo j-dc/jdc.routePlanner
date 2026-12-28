@@ -70,6 +70,21 @@ interface AddressCheckStatus {
   total?: number | null;
 }
 
+interface PlanningSummary {
+  id: string;
+  deliveries: number;
+  hasReview: boolean;
+  accepted: number | null;
+  pending: number | null;
+  unresolved: number | null;
+}
+
+interface PlanningOverview {
+  id: string;
+  summary: PlanningSummary | null;
+  error: string;
+}
+
 type ReviewFilter = 'open' | 'all' | 'accepted' | 'unresolved';
 type AddressColumn = 'straat' | 'nr.' | 'postcode' | 'gemeente';
 type ExtraColumn = 'rit' | 'naam' | 'bellen' | 'Opmerking' | 'opmerking' | 'klas';
@@ -168,6 +183,12 @@ export class AppComponent implements OnInit, OnDestroy {
   checkStatusError = '';
   geometryPreparing = false;
   geometryError = '';
+  managingPlans = false;
+  planningOverviews: PlanningOverview[] = [];
+  planningError = '';
+  deletingVersion: string | null = null;
+  confirmDeleteVersion: string | null = null;
+  private managementGeneration = 0;
 
   ngOnInit(): void {
     this.http.get<string[]>(`${this.apiUrl}/api/versions`).subscribe({
@@ -180,10 +201,63 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.managementGeneration++;
     this.clearStatusTimer();
     this.cancelGeometryPreparation();
     this.clearInputMessage();
     this.clearSavedMessage();
+  }
+
+  openPlanningManagement(): void {
+    this.managingPlans = true;
+    this.clearStatusTimer();
+    this.cancelGeometryPreparation();
+    this.planningError = '';
+    this.confirmDeleteVersion = null;
+    const generation = ++this.managementGeneration;
+    this.planningOverviews = this.versions.map(id => ({ id, summary: null, error: '' }));
+    for (const overview of this.planningOverviews) {
+      this.http.get<PlanningSummary>(`${this.apiUrl}/api/versions/${encodeURIComponent(overview.id)}/summary`).subscribe({
+        next: summary => { if (generation === this.managementGeneration) overview.summary = summary; },
+        error: error => {
+          if (generation === this.managementGeneration)
+            overview.error = this.errorText(error, 'Het overzicht kon niet worden geladen.');
+        },
+      });
+    }
+  }
+
+  closePlanningManagement(): void {
+    this.managementGeneration++;
+    this.managingPlans = false;
+    this.confirmDeleteVersion = null;
+    if (this.selectedVersion !== 'new' && this.step === 'review') this.loadCheckStatus(this.selectedVersion, true);
+    else if (this.document?.readyForNextStep) this.ensureGeometry();
+  }
+
+  openManagedPlanning(version: string): void {
+    this.managementGeneration++;
+    this.managingPlans = false;
+    this.selectVersion(version);
+  }
+
+  deletePlanning(version: string): void {
+    if (this.deletingVersion || this.confirmDeleteVersion !== version) return;
+    this.deletingVersion = version;
+    this.planningError = '';
+    this.http.request<void>('DELETE', `${this.apiUrl}/api/versions/${encodeURIComponent(version)}`, { body: {} }).subscribe({
+      next: () => {
+        this.deletingVersion = null;
+        this.confirmDeleteVersion = null;
+        this.versions = this.versions.filter(id => id !== version);
+        this.planningOverviews = this.planningOverviews.filter(item => item.id !== version);
+        if (this.selectedVersion === version) this.selectVersion('new');
+      },
+      error: error => {
+        this.deletingVersion = null;
+        this.planningError = this.errorText(error, 'De planning kon niet worden verwijderd.');
+      },
+    });
   }
 
   versionLabel(version: string): string {

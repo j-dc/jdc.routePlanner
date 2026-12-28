@@ -20,15 +20,48 @@
 
   <div class="version-bar">
     <label for="version-select">Planningsversie</label>
-    <select id="version-select" [ngModel]="selectedVersion === 'new' ? '' : selectedVersion" (ngModelChange)="selectVersion($event)" [disabled]="versionsLoading || uploading || loading || saving || searching || checkStarting">
+    <select id="version-select" [ngModel]="selectedVersion === 'new' ? '' : selectedVersion" (ngModelChange)="selectVersion($event)" [disabled]="managingPlans || versionsLoading || uploading || loading || saving || searching || checkStarting">
       <option value="" disabled>Kies een planning</option>
       <option *ngFor="let version of versions" [value]="version">{{ versionLabel(version) }}</option>
     </select>
-    <button class="accept-button next-step-button" type="button" (click)="selectVersion('new')" [disabled]="versionsLoading || uploading || loading || saving || searching || checkStarting">Voeg nieuwe routeplanning toe</button>
+    <button class="accept-button next-step-button" type="button" (click)="selectVersion('new')" [disabled]="managingPlans || versionsLoading || uploading || loading || saving || searching || checkStarting">Voeg nieuwe routeplanning toe</button>
+    <button class="back-button next-step-button" type="button" (click)="openPlanningManagement()" [disabled]="managingPlans || versionsLoading || uploading || loading || saving || searching || checkStarting">Beheer routeplanningen</button>
     <span class="version-key" *ngIf="selectedVersion !== 'new' && selectedVersion !== 'legacy' && versionLabel(selectedVersion) !== selectedVersion">{{ selectedVersion }}</span>
   </div>
   <div class="notice error-notice" *ngIf="versionError" role="alert">{{ versionError }}</div>
 
+  <section class="input-layout planning-management" *ngIf="managingPlans" aria-labelledby="planning-management-title">
+    <div class="input-heading"><h2 id="planning-management-title">Routeplanningen beheren</h2></div>
+    <p>Bekijk de opgeslagen planningen of verwijder een planning en haar gegevens.</p>
+    <div class="notice error-notice" *ngIf="planningError" role="alert">{{ planningError }}</div>
+    <p *ngIf="planningOverviews.length === 0">Er zijn geen opgeslagen routeplanningen.</p>
+    <ul class="planning-list">
+      <li *ngFor="let planning of planningOverviews">
+        <div>
+          <strong>{{ versionLabel(planning.id) }}</strong>
+          <p *ngIf="planning.summary as summary">
+            {{ summary.deliveries }} leveringen ·
+            <ng-container *ngIf="summary.hasReview; else noReview">{{ summary.accepted }} bevestigd · {{ summary.pending }} open · {{ summary.unresolved }} onopgelost</ng-container>
+            <ng-template #noReview>Nog geen adrescontrole</ng-template>
+          </p>
+          <p *ngIf="!planning.summary && !planning.error">Overzicht laden…</p>
+          <p class="planning-error" *ngIf="planning.error" role="alert">{{ planning.error }}</p>
+        </div>
+        <div class="planning-actions" *ngIf="confirmDeleteVersion !== planning.id">
+          <button class="back-button next-step-button" type="button" (click)="openManagedPlanning(planning.id)" [disabled]="!!deletingVersion">Open</button>
+          <button class="unresolved-button next-step-button" type="button" (click)="confirmDeleteVersion = planning.id" [disabled]="!!deletingVersion">Verwijder</button>
+        </div>
+        <div class="planning-confirm" *ngIf="confirmDeleteVersion === planning.id" role="group" [attr.aria-label]="'Verwijder ' + versionLabel(planning.id)">
+          <p>De invoer, review, instellingen en resultaten van deze planning worden definitief verwijderd. Dit kan niet ongedaan worden gemaakt.</p>
+          <button class="back-button next-step-button" type="button" (click)="confirmDeleteVersion = null" [disabled]="!!deletingVersion">Annuleren</button>
+          <button class="unresolved-button next-step-button" type="button" (click)="deletePlanning(planning.id)" [disabled]="!!deletingVersion">{{ deletingVersion === planning.id ? 'Verwijderen…' : 'Definitief verwijderen' }}</button>
+        </div>
+      </li>
+    </ul>
+    <button class="back-button next-step-button" type="button" (click)="closePlanningManagement()" [disabled]="!!deletingVersion">Terug naar planning</button>
+  </section>
+
+  <ng-container *ngIf="!managingPlans">
   <nav class="wizard-progress" aria-label="Planningsstappen">
     <ol>
       <li class="wizard-step" [class.active-step]="step === 'input'">
@@ -305,4 +338,5 @@
 
   <app-route-map *ngIf="step === 'routes' && routeSetupComplete" [version]="selectedVersion" [locations]="mapLocations" [missingCount]="missingMapLocations" [routeAvailable]="routeAvailable" [geometryPreparing]="geometryPreparing"></app-route-map>
   <app-version-settings *ngIf="step === 'routes'" [version]="selectedVersion" [deliveryCount]="document?.totalRecords ?? 0" (setupCompleteChange)="routeSetupComplete = $event" (routeAvailabilityChange)="routeAvailable = $event"></app-version-settings>
+  </ng-container>
 </main>
