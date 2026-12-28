@@ -25,28 +25,55 @@ interface RouteResult extends RoutePlan {
   standalone: true,
   imports: [CommonModule, FormsModule],
   template: `
-    <section class="settings" aria-labelledby="settings-title">
-      <h2 id="settings-title">Instellingen</h2>
-      <div class="start-location">
-        <h3>Startlocatie</h3>
-        <p class="settings-current" *ngIf="startLocation as start; else noStart">
-          <strong>{{ start.label }}</strong>
-          <span>{{ start.latitude | number:'1.5-6' }}, {{ start.longitude | number:'1.5-6' }}</span>
-          <button type="button" class="danger" (click)="clearStart()" [disabled]="startBusy">Verwijderen</button>
-        </p>
-        <ng-template #noStart><p class="settings-empty">Nog geen startlocatie ingesteld.</p></ng-template>
-        <form class="settings-add" (ngSubmit)="searchStart()">
-          <input name="start-query" type="search" placeholder="Zoek adres in Photon" minlength="3" maxlength="200" [(ngModel)]="startQuery" aria-label="Zoek startlocatie">
-          <button type="submit" [disabled]="startQuery.trim().length < 3 || startBusy">{{ startBusy ? 'Bezig…' : 'Zoek' }}</button>
-        </form>
-        <p class="settings-empty" *ngIf="startSearched && !startResults.length">Geen resultaten gevonden.</p>
-        <ul class="settings-list" *ngIf="startResults.length">
-          <li class="start-result" *ngFor="let result of startResults">
-            <span>{{ result.label }}</span>
-            <button type="button" (click)="chooseStart(result)" [disabled]="startBusy">Kies</button>
-          </li>
-        </ul>
+    <p class="settings-error" *ngIf="!settingsLoaded && error" role="alert">{{ error }}
+      <button type="button" (click)="ngOnChanges()" [disabled]="loading">Opnieuw proberen</button>
+    </p>
+    <section class="settings" *ngIf="settingsLoaded && !setupComplete" aria-labelledby="setup-title">
+      <h2 id="setup-title">Routeplanning instellen</h2>
+      <p class="settings-empty">Stap {{ setupStep + 1 }} van 4</p>
+      <ng-container [ngSwitch]="setupStep">
+        <ng-container *ngSwitchCase="0">
+          <ng-container *ngTemplateOutlet="startLocationEditor"></ng-container>
+        </ng-container>
+        <div *ngSwitchCase="1" class="wizard-field">
+          <label for="wizard-drivers">Aantal chauffeurs</label>
+          <input id="wizard-drivers" type="text" inputmode="numeric" [(ngModel)]="drivers.value" [disabled]="setupBusy">
+          <p class="settings-empty">Iedere chauffeur krijgt minstens één levering. Maximaal {{ deliveryCount }} chauffeurs.</p>
+          <p class="settings-error" *ngIf="drivers.value && !validDriverCount">Vul een geldig aantal chauffeurs in, niet groter dan het aantal leveringen.</p>
+        </div>
+        <div *ngSwitchCase="2" class="wizard-field">
+          <label for="wizard-capacity">Capaciteit per chauffeur (pakketten per rit)</label>
+          <input id="wizard-capacity" type="text" inputmode="numeric" [(ngModel)]="capacity.value" [disabled]="setupBusy">
+          <p class="settings-empty">Deze capaciteit geldt voor iedere chauffeur en voor iedere rit.</p>
+          <p class="settings-error" *ngIf="!validCapacity">Vul een positief geheel getal in (maximaal 2147483647).</p>
+        </div>
+        <div *ngSwitchCase="3" class="wizard-field">
+          <label for="wizard-reload">Laadtijd depot (seconden)</label>
+          <input id="wizard-reload" type="text" inputmode="numeric" [(ngModel)]="reloadSeconds.value" [disabled]="setupBusy">
+          <p class="settings-empty">De laadtijd geldt bij tussentijdse terugkeer naar het depot.</p>
+          <p class="settings-error" *ngIf="!validReloadSeconds">Vul een niet-negatief geheel aantal seconden in (maximaal 2147483647).</p>
+          <label for="wizard-max-difference">Maximaal tijdsverschil (minuten)</label>
+          <input id="wizard-max-difference" type="text" inputmode="numeric" [(ngModel)]="maxDifferenceMinutes.value" [disabled]="setupBusy">
+          <p class="settings-empty">Standaard 20 minuten; dit kan later ook in de instellingen worden aangepast.</p>
+          <p class="settings-error" *ngIf="!validMaxDifferenceMinutes">Vul een niet-negatief geheel aantal minuten in (maximaal 2147483647).</p>
+        </div>
+      </ng-container>
+      <p class="settings-error" *ngIf="error" role="alert">{{ error }}</p>
+      <div class="wizard-actions">
+        <button type="button" *ngIf="setupStep > 0" (click)="previousSetupStep()" [disabled]="setupBusy || startBusy">Vorige</button>
+        <button type="button" (click)="nextSetupStep()" [disabled]="setupBusy || startBusy || !canContinueSetup">
+          {{ setupBusy ? 'Opslaan…' : setupStep === 3 ? 'Instellingen opslaan' : 'Volgende' }}
+        </button>
       </div>
+    </section>
+    <section class="settings settings-disclosure" *ngIf="settingsLoaded && setupComplete">
+      <h2 class="settings-heading">
+        <button class="settings-toggle" type="button" (click)="showSettings = !showSettings" [attr.aria-expanded]="showSettings" aria-controls="route-settings">
+          Instellingen <span class="disclosure-icon" [class.expanded]="showSettings" aria-hidden="true"></span>
+        </button>
+      </h2>
+      <div id="route-settings" class="settings-content" [hidden]="!showSettings">
+      <ng-container *ngTemplateOutlet="startLocationEditor"></ng-container>
       <p class="settings-error" *ngIf="error" role="alert">{{ error }}</p>
       <ul class="settings-list">
         <li>
@@ -75,14 +102,37 @@ interface RouteResult extends RoutePlan {
           <button type="button" (click)="save(maxDifferenceMinutes)" [disabled]="loading || !settingsLoaded || maxDifferenceMinutes.busy || maxDifferenceMinutes.value === maxDifferenceMinutes.saved || !validMaxDifferenceMinutes">Opslaan</button>
         </li>
       </ul>
-      <p class="settings-error" *ngIf="drivers.value && !validDriverCount">Vul een positief geheel aantal chauffeurs in.</p>
+      <p class="settings-error" *ngIf="drivers.value && !validDriverCount">Vul een geldig aantal chauffeurs in, niet groter dan het aantal leveringen.</p>
       <p class="settings-error" *ngIf="!validServiceSeconds && settingsLoaded">Vul een positief geheel aantal seconden in (maximaal 2147483647).</p>
       <p class="settings-error" *ngIf="!validCapacity && settingsLoaded">Vul een positief geheel getal voor de capaciteit in (maximaal 2147483647).</p>
       <p class="settings-error" *ngIf="!validReloadSeconds && settingsLoaded">Vul een niet-negatief geheel aantal seconden laadtijd in (maximaal 2147483647).</p>
       <p class="settings-error" *ngIf="!validMaxDifferenceMinutes && settingsLoaded">Vul een niet-negatief geheel tijdsverschil in minuten in (maximaal 2147483647).</p>
       <p class="settings-empty">Capaciteit is het maximum aantal pakketten per rit. Laadtijd geldt bij tussentijdse terugkeer naar het depot.</p>
+      </div>
     </section>
-    <section class="settings" aria-labelledby="route-calculation-title">
+    <ng-template #startLocationEditor>
+      <div class="start-location">
+        <h3>Startlocatie</h3>
+        <p class="settings-current" *ngIf="startLocation as start; else noStart">
+          <strong>{{ start.label }}</strong>
+          <span>{{ start.latitude | number:'1.5-6' }}, {{ start.longitude | number:'1.5-6' }}</span>
+          <button type="button" class="danger" (click)="clearStart()" [disabled]="startBusy">Verwijderen</button>
+        </p>
+        <ng-template #noStart><p class="settings-empty">Nog geen startlocatie ingesteld.</p></ng-template>
+        <form class="settings-add" (ngSubmit)="searchStart()">
+          <input name="start-query" type="search" placeholder="Zoek adres in Photon" minlength="3" maxlength="200" [(ngModel)]="startQuery" aria-label="Zoek startlocatie">
+          <button type="submit" [disabled]="startQuery.trim().length < 3 || startBusy">{{ startBusy ? 'Bezig…' : 'Zoek' }}</button>
+        </form>
+        <p class="settings-empty" *ngIf="startSearched && !startResults.length">Geen resultaten gevonden.</p>
+        <ul class="settings-list" *ngIf="startResults.length">
+          <li class="start-result" *ngFor="let result of startResults">
+            <span>{{ result.label }}</span>
+            <button type="button" (click)="chooseStart(result)" [disabled]="startBusy">Kies</button>
+          </li>
+        </ul>
+      </div>
+    </ng-template>
+    <section class="settings" *ngIf="settingsLoaded && setupComplete" aria-labelledby="route-calculation-title">
       <h2 id="route-calculation-title">Routeberekening</h2>
       <div class="calculation-actions">
         <button type="button" (click)="calculateMatrix()" [disabled]="!settingsLoaded || !startLocation || startBusy || matrixBusy || matrixState === null || matrixState === 'running' || matrixState === 'busy'">{{ matrixState === 'running' || matrixBusy ? 'Bezig…' : 'Bereken Matrix' }}</button>
@@ -143,6 +193,12 @@ interface RouteResult extends RoutePlan {
   styles: [`
     :host { display: block; }
     .settings { margin-top: 24px; padding: 18px; border: 1px solid var(--line); background: var(--surface); }
+    .settings-heading { margin: 0; }
+    button.settings-toggle { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; padding: 0; border: 0; background: transparent; color: var(--ink); text-align: left; font-size: 19px; cursor: pointer; }
+    button.settings-toggle:focus-visible { outline: 3px solid #eaa35e; outline-offset: 4px; }
+    .disclosure-icon { flex: 0 0 auto; width: 12px; height: 12px; margin: 0 4px 5px 0; border-right: 3px solid var(--forest); border-bottom: 3px solid var(--forest); transform: rotate(45deg); }
+    .disclosure-icon.expanded { margin-top: 5px; margin-bottom: 0; transform: rotate(225deg); }
+    .settings-content { margin-top: 16px; }
     h2 { margin: 0 0 12px; color: var(--ink); font-size: 19px; }
     h3 { margin: 16px 0 8px; color: var(--ink); font-size: 15px; }
     .settings-current { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 13px; }
@@ -151,6 +207,9 @@ interface RouteResult extends RoutePlan {
     .settings-list li, .settings-add { display: grid; grid-template-columns: minmax(120px, 200px) minmax(0, 1fr) auto auto; gap: 8px; align-items: center; margin-bottom: 8px; }
     .settings-add { grid-template-columns: minmax(120px, 200px) minmax(0, 1fr) auto; }
     .calculation-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .wizard-field { display: grid; gap: 8px; max-width: 580px; }
+    .wizard-field p { margin: 0; }
+    .wizard-actions { display: flex; gap: 8px; margin-top: 16px; }
     label { color: var(--muted); font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
     input { min-height: 34px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 5px; }
     button { min-height: 34px; padding: 6px 12px; border: 1px solid var(--forest); border-radius: 5px; background: var(--forest); color: white; font-weight: 700; }
@@ -162,12 +221,18 @@ interface RouteResult extends RoutePlan {
 })
 export class VersionSettingsComponent implements OnChanges, OnDestroy {
   @Input({ required: true }) version = '';
+  @Input() deliveryCount = 0;
+  @Output() setupCompleteChange = new EventEmitter<boolean>();
   @Output() routeAvailabilityChange = new EventEmitter<boolean>();
   drivers: SettingRow = { key: 'nmbDrivers', value: '', saved: '', busy: false };
   serviceSeconds: SettingRow = { key: 'serviceSeconds', value: '60', saved: '', busy: false };
   capacity: SettingRow = { key: 'Capacity', value: '60', saved: '', busy: false };
   reloadSeconds: SettingRow = { key: 'reloadSeconds', value: '10', saved: '', busy: false };
   maxDifferenceMinutes: SettingRow = { key: 'maxDifferenceMinutes', value: '30', saved: '', busy: false };
+  setupComplete = false;
+  setupStep = 0;
+  setupBusy = false;
+  showSettings = false;
   settingsLoaded = false;
   startLocation: StartLocation | null = null;
   startQuery = '';
@@ -191,6 +256,7 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
   pdfMessage = '';
   pdfOutputDirectory = '';
   private readonly http = inject(HttpClient);
+  private setupGeneration = 0;
   private matrixTimer: ReturnType<typeof setTimeout> | undefined;
   private matrixGeneration = 0;
   private routeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -203,7 +269,9 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
   totalDurationSeconds(plan: RoutePlan): number {
     return plan.routes.reduce((total, route) => total + route.totalDurationSeconds, 0);
   }
-  get validDriverCount(): boolean { return /^0*[1-9][0-9]*$/.test(this.drivers.value); }
+  get validDriverCount(): boolean {
+    return /^0*[1-9][0-9]*$/.test(this.drivers.value) && Number(this.drivers.value) <= this.deliveryCount;
+  }
   get validServiceSeconds(): boolean {
     return /^0*[1-9][0-9]*$/.test(this.serviceSeconds.value) && Number(this.serviceSeconds.value) <= 2147483647;
   }
@@ -216,8 +284,20 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
   get validMaxDifferenceMinutes(): boolean {
     return /^[0-9]+$/.test(this.maxDifferenceMinutes.value) && Number(this.maxDifferenceMinutes.value) <= 2147483647;
   }
+  get canContinueSetup(): boolean {
+    if (this.setupStep === 0) return this.startLocation !== null;
+    if (this.setupStep === 1) return this.validDriverCount;
+    if (this.setupStep === 2) return this.validCapacity;
+    return this.validReloadSeconds && this.validMaxDifferenceMinutes;
+  }
 
   ngOnChanges(): void {
+    const setupGeneration = ++this.setupGeneration;
+    this.setupComplete = false;
+    this.setupCompleteChange.emit(false);
+    this.setupStep = 0;
+    this.setupBusy = false;
+    this.showSettings = false;
     this.routeAvailabilityChange.emit(false);
     this.drivers = { key: 'nmbDrivers', value: '', saved: '', busy: false };
     this.serviceSeconds = { key: 'serviceSeconds', value: '60', saved: '', busy: false };
@@ -227,6 +307,7 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
     this.settingsLoaded = false;
     this.loading = false;
     this.startLocation = null;
+    this.startBusy = false;
     this.startResults = [];
     this.startSearched = false;
     this.startQuery = '';
@@ -258,11 +339,10 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
     this.refreshRouteStatus(routeGeneration);
     this.refreshMapStatus(mapGeneration);
     this.refreshPdfStatus(pdfGeneration);
-    const version = this.version;
     this.loading = true;
     this.http.get<{ startLocation: StartLocation | null; settings: Record<string, string> }>(this.url).subscribe({
       next: document => {
-        if (version !== this.version) return;
+        if (setupGeneration !== this.setupGeneration) return;
         this.startLocation = document.startLocation;
         const driverCount = document.settings[this.drivers.key] ?? '';
         this.drivers.value = this.drivers.saved = driverCount;
@@ -276,16 +356,36 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
         this.reloadSeconds.value = reloadSeconds ?? '10';
         this.reloadSeconds.saved = reloadSeconds ?? '';
         const maxDifferenceMinutes = document.settings[this.maxDifferenceMinutes.key];
-        this.maxDifferenceMinutes.value = maxDifferenceMinutes ?? '30';
+        const setupState = document.settings['routeSetupState'];
+        const existingSetup = !setupState && this.startLocation !== null && this.validDriverCount;
+        this.setupComplete = setupState === 'complete' || existingSetup;
+        this.maxDifferenceMinutes.value = maxDifferenceMinutes ?? (this.setupComplete ? '30' : '20');
         this.maxDifferenceMinutes.saved = maxDifferenceMinutes ?? '';
-        this.settingsLoaded = true;
-        this.loading = false;
+        if (!this.setupComplete && setupState !== 'in-progress') {
+          this.http.put(`${this.url}/routeSetupState`, { value: 'in-progress' }).subscribe({
+            next: () => {
+              if (setupGeneration !== this.setupGeneration) return;
+              this.settingsLoaded = true;
+              this.loading = false;
+            },
+            error: () => {
+              if (setupGeneration !== this.setupGeneration) return;
+              this.loading = false;
+              this.error = 'De routewizard kon niet worden voorbereid.';
+            }
+          });
+        } else {
+          this.settingsLoaded = true;
+          this.loading = false;
+          this.setupCompleteChange.emit(this.setupComplete);
+        }
       },
-      error: () => { if (version === this.version) { this.error = 'De instellingen konden niet worden geladen.'; this.loading = false; } }
+      error: () => { if (setupGeneration === this.setupGeneration) { this.error = 'De instellingen konden niet worden geladen.'; this.loading = false; } }
     });
   }
 
   ngOnDestroy(): void {
+    ++this.setupGeneration;
     ++this.matrixGeneration;
     ++this.routeGeneration;
     ++this.mapGeneration;
@@ -297,6 +397,43 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
   }
 
   private get startUrl(): string { return `${environment.reviewApiUrl}/api/versions/${encodeURIComponent(this.version)}/start-location`; }
+
+  previousSetupStep(): void {
+    if (this.setupBusy || this.startBusy || this.setupStep === 0) return;
+    this.error = '';
+    this.setupStep--;
+  }
+
+  nextSetupStep(): void {
+    if (this.setupBusy || this.startBusy || !this.canContinueSetup) return;
+    this.error = '';
+    if (this.setupStep === 0) {
+      this.setupStep++;
+      return;
+    }
+    this.setupBusy = true;
+    if (this.setupStep === 1 || this.setupStep === 2) {
+      const row = this.setupStep === 1 ? this.drivers : this.capacity;
+      this.save(row, () => { this.setupStep++; this.setupBusy = false; });
+      return;
+    }
+    const generation = this.setupGeneration;
+    this.save(this.reloadSeconds, () => this.save(this.maxDifferenceMinutes, () => {
+      this.http.put(`${this.url}/routeSetupState`, { value: 'complete' }).subscribe({
+        next: () => {
+          if (generation !== this.setupGeneration) return;
+          this.setupBusy = false;
+          this.setupComplete = true;
+          this.setupCompleteChange.emit(true);
+        },
+        error: () => {
+          if (generation !== this.setupGeneration) return;
+          this.setupBusy = false;
+          this.error = 'De routewizard kon niet worden afgerond.';
+        }
+      });
+    }));
+  }
 
   private refreshMatrixStatus(generation: number): void {
     const version = this.version;
@@ -525,37 +662,56 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
   }
 
   searchStart(): void {
+    const generation = this.setupGeneration;
     this.startBusy = true;
     this.error = '';
     this.http.post<StartLocation[]>(`${this.startUrl}/search`, { query: this.startQuery }).subscribe({
-      next: results => { this.startResults = results; this.startSearched = true; this.startBusy = false; },
-      error: () => { this.error = 'Zoeken in Photon is mislukt.'; this.startBusy = false; }
+      next: results => { if (generation === this.setupGeneration) { this.startResults = results; this.startSearched = true; this.startBusy = false; } },
+      error: () => { if (generation === this.setupGeneration) { this.error = 'Zoeken in Photon is mislukt.'; this.startBusy = false; } }
     });
   }
 
   chooseStart(result: StartLocation): void {
+    const generation = this.setupGeneration;
     this.startBusy = true;
     this.error = '';
     this.http.put<StartLocation>(this.startUrl, result).subscribe({
-      next: saved => { this.startLocation = saved; this.startResults = []; this.startSearched = false; this.startQuery = ''; this.startBusy = false; this.invalidateRoute(); },
-      error: () => { this.error = 'De startlocatie kon niet worden opgeslagen.'; this.startBusy = false; }
+      next: saved => { if (generation === this.setupGeneration) { this.startLocation = saved; this.startResults = []; this.startSearched = false; this.startQuery = ''; this.startBusy = false; this.invalidateRoute(); } },
+      error: () => { if (generation === this.setupGeneration) { this.error = 'De startlocatie kon niet worden opgeslagen.'; this.startBusy = false; } }
     });
   }
 
   clearStart(): void {
+    const generation = this.setupGeneration;
     this.startBusy = true;
     this.http.delete(this.startUrl).subscribe({
-      next: () => { this.startLocation = null; this.startBusy = false; this.invalidateRoute(); },
-      error: () => { this.error = 'De startlocatie kon niet worden verwijderd.'; this.startBusy = false; }
+      next: () => { if (generation === this.setupGeneration) { this.startLocation = null; this.startBusy = false; this.invalidateRoute(); } },
+      error: () => { if (generation === this.setupGeneration) { this.error = 'De startlocatie kon niet worden verwijderd.'; this.startBusy = false; } }
     });
   }
 
-  save(row: SettingRow): void {
+  save(row: SettingRow, onSaved?: () => void): void {
+    if (row.value === row.saved) {
+      onSaved?.();
+      return;
+    }
+    const generation = this.setupGeneration;
     row.busy = true;
     this.error = '';
     this.http.put<{ value: string }>(`${this.url}/${encodeURIComponent(row.key)}`, { value: row.value }).subscribe({
-      next: result => { row.value = row.saved = result.value; row.busy = false; this.invalidateRoute(); },
-      error: () => { this.error = `'${row.key}' kon niet worden opgeslagen.`; row.busy = false; }
+      next: result => {
+        if (generation !== this.setupGeneration) return;
+        row.value = row.saved = result.value;
+        row.busy = false;
+        this.invalidateRoute();
+        onSaved?.();
+      },
+      error: () => {
+        if (generation !== this.setupGeneration) return;
+        this.error = `'${row.key}' kon niet worden opgeslagen.`;
+        row.busy = false;
+        this.setupBusy = false;
+      }
     });
   }
 }

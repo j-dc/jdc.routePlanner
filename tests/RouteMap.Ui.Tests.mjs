@@ -497,6 +497,148 @@ test('manual search highlights and prioritizes results including existing candid
   }
 });
 
+test('route setup wizard persists ordered settings, resumes and supports later editing', async () => {
+  await new Promise(resolve => server.listen(18090, '127.0.0.1', resolve));
+  const browser = await chromium.launch({ executablePath: '/usr/bin/chromium-browser', args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    const records = [2, 3, 4].map(number => ({
+      csvRecordNumber: number, address: { street: 'Teststraat', houseNumber: String(number), postcode: '1000', municipality: 'Teststad' },
+      decision: 'accepted', selectedCandidateId: null, latitude: 50.9, longitude: 3.3,
+      candidates: [], geocodingStatus: 'matched', geocodingReason: '', notes: ''
+    }));
+    const store = {
+      nieuwplan: { startLocation: null, settings: {} },
+      oudplan: { startLocation: { label: 'Oud depot', latitude: 50.9, longitude: 3.3 }, settings: { nmbDrivers: '2' } }
+    };
+    const requests = [];
+    let failCapacity = true;
+    let failCompletion = true;
+    const depot = { label: 'Testdepot', latitude: 50.9, longitude: 3.3 };
+    await page.route('https://routing-api.localtest.me/**', async route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      const reply = (status, body) => route.fulfill({ status, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(body) });
+      if (path === '/api/versions') return reply(200, Object.keys(store));
+      const version = path.split('/')[3];
+      const data = store[version];
+      if (!data) return reply(404, {});
+      if (path.endsWith('/address-check')) return reply(200, { state: 'completed' });
+      if (path.endsWith('/review')) return reply(200, { totalRecords: 3, pendingCount: 0, acceptedCount: 3, unresolvedCount: 0, readyForNextStep: true, records });
+      if (path.endsWith('/settings') && request.method() === 'GET') return reply(200, data);
+      if (path.endsWith('/start-location/search')) return reply(200, [depot]);
+      if (path.endsWith('/start-location') && request.method() === 'PUT') {
+        data.startLocation = request.postDataJSON();
+        return reply(200, data.startLocation);
+      }
+      if (request.method() === 'PUT' && path.includes('/settings/')) {
+        const key = path.split('/').pop();
+        const value = request.postDataJSON().value;
+        requests.push({ key, value });
+        if (key === 'Capacity' && failCapacity) { failCapacity = false; return reply(500, {}); }
+        if (key === 'routeSetupState' && value === 'complete' && failCompletion) { failCompletion = false; return reply(500, {}); }
+        data.settings[key] = value;
+        return reply(200, { value });
+      }
+      if (path.endsWith('/osm-geometry')) return reply(200, { type: 'FeatureCollection', features: [] });
+      return reply(200, { state: 'idle' });
+    });
+    await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({ status: 200, contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==', 'base64') }));
+    await page.goto('http://127.0.0.1:18090/');
+    await page.locator('#version-select').selectOption('nieuwplan');
+    await page.getByRole('button', { name: 'Ga naar Routeplanning' }).click();
+    await page.getByRole('heading', { name: 'Routeplanning instellen' }).waitFor();
+    assert.equal(store.nieuwplan.settings.routeSetupState, 'in-progress');
+    const next = page.getByRole('button', { name: 'Volgende', exact: true });
+    assert.equal(await next.isDisabled(), true);
+    assert.equal(await page.locator('.map').count(), 0);
+    await page.getByLabel('Zoek startlocatie').fill('Testdepot');
+    await page.getByRole('button', { name: 'Zoek', exact: true }).click();
+    await page.getByRole('button', { name: 'Kies', exact: true }).click();
+    await next.click();
+    await page.getByLabel('Aantal chauffeurs', { exact: true }).fill('4');
+    assert.equal(await next.isDisabled(), true);
+    await page.getByLabel('Aantal chauffeurs', { exact: true }).fill('2');
+    await next.click();
+    await page.getByLabel('Capaciteit per chauffeur (pakketten per rit)').waitFor();
+    assert.equal(store.nieuwplan.settings.nmbDrivers, '2');
+    await page.reload();
+    await page.locator('#version-select').selectOption('nieuwplan');
+    await page.getByRole('button', { name: 'Ga naar Routeplanning' }).click();
+    await page.getByRole('heading', { name: 'Routeplanning instellen' }).waitFor();
+    assert.equal(await page.getByText('Testdepot', { exact: true }).isVisible(), true);
+    await next.click();
+    assert.equal(await page.getByLabel('Aantal chauffeurs', { exact: true }).inputValue(), '2');
+    await next.click();
+    const capacity = page.getByLabel('Capaciteit per chauffeur (pakketten per rit)');
+    await capacity.fill('0');
+    assert.equal(await next.isDisabled(), true);
+    await capacity.fill('35');
+    await next.click();
+    await page.getByText("'Capacity' kon niet worden opgeslagen.").waitFor();
+    assert.equal(await capacity.isVisible(), true);
+    await next.click();
+    const reload = page.getByLabel('Laadtijd depot (seconden)', { exact: true });
+    await reload.waitFor();
+    await page.getByRole('button', { name: 'Vorige', exact: true }).click();
+    assert.equal(await capacity.inputValue(), '35');
+    await next.click();
+    await reload.waitFor();
+    assert.equal(await page.getByLabel('Maximaal tijdsverschil (minuten)').inputValue(), '20');
+    await reload.fill('-1');
+    assert.equal(await page.getByRole('button', { name: 'Instellingen opslaan' }).isDisabled(), true);
+    await reload.fill('45');
+    await page.getByRole('button', { name: 'Instellingen opslaan' }).click();
+    await page.getByText('De routewizard kon niet worden afgerond.').waitFor();
+    assert.equal(store.nieuwplan.settings.routeSetupState, 'in-progress');
+    assert.equal(store.nieuwplan.settings.maxDifferenceMinutes, '20');
+    assert.equal(await page.locator('.map').count(), 0);
+    await page.getByRole('button', { name: 'Instellingen opslaan' }).click();
+    await page.getByRole('heading', { name: 'Routeberekening' }).waitFor();
+    assert.deepEqual(store.nieuwplan.settings, { routeSetupState: 'complete', nmbDrivers: '2', Capacity: '35', reloadSeconds: '45', maxDifferenceMinutes: '20' });
+    assert.equal(requests.filter(item => item.key === 'reloadSeconds').length, 1);
+    const settingsPanel = page.locator('section.settings-disclosure');
+    const settingsToggle = page.getByRole('button', { name: 'Instellingen', exact: true });
+    assert.equal(await settingsPanel.count(), 1);
+    assert.equal(await settingsToggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await settingsPanel.locator('#route-settings').isVisible(), false);
+    await settingsToggle.click();
+    assert.equal(await settingsToggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(await settingsPanel.locator('.disclosure-icon.expanded').count(), 1);
+    assert.equal(await settingsPanel.locator('#route-settings').isVisible(), true);
+    await settingsToggle.press('Space');
+    assert.equal(await settingsToggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await settingsPanel.locator('#route-settings').isVisible(), false);
+    assert.equal(await settingsPanel.locator('.disclosure-icon.expanded').count(), 0);
+    await settingsToggle.press('Enter');
+    assert.equal(await settingsToggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(await page.getByText('Testdepot', { exact: true }).isVisible(), true);
+    assert.equal(await page.getByLabel('Aantal Chauffeurs', { exact: true }).inputValue(), '2');
+    assert.equal(await page.getByLabel('Capaciteit', { exact: true }).inputValue(), '35');
+    assert.equal(await page.getByLabel('Laadtijd depot (sec)', { exact: true }).inputValue(), '45');
+    const difference = page.getByLabel('Maximaal tijdsverschil (min)', { exact: true });
+    assert.equal(await difference.inputValue(), '20');
+    await difference.fill('25');
+    await difference.locator('..').getByRole('button', { name: 'Opslaan' }).click();
+    await page.waitForFunction(() => document.querySelector('#setting-maxDifferenceMinutes')?.parentElement?.querySelector('button')?.disabled);
+    assert.equal(store.nieuwplan.settings.maxDifferenceMinutes, '25');
+    await page.locator('#version-select').selectOption('oudplan');
+    await page.getByRole('button', { name: 'Ga naar Routeplanning' }).click();
+    await page.getByRole('heading', { name: 'Routeberekening' }).waitFor();
+    await page.getByRole('button', { name: 'Instellingen', exact: true }).click();
+    assert.equal(await page.getByLabel('Maximaal tijdsverschil (min)', { exact: true }).inputValue(), '30');
+    assert.deepEqual(store.oudplan.settings, { nmbDrivers: '2' });
+    await page.locator('#version-select').selectOption('nieuwplan');
+    await page.getByRole('button', { name: 'Ga naar Routeplanning' }).click();
+    await page.getByRole('heading', { name: 'Routeberekening' }).waitFor();
+    await page.getByRole('button', { name: 'Instellingen', exact: true }).click();
+    assert.equal(await page.getByLabel('Maximaal tijdsverschil (min)', { exact: true }).inputValue(), '25');
+  } finally {
+    await browser.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 test('route controls filter lines and locations, retain clustering, and restore all routes', async () => {
   await new Promise(resolve => server.listen(18090, '127.0.0.1', resolve));
   const browser = await chromium.launch({ executablePath: '/usr/bin/chromium-browser', args: ['--no-sandbox'] });
@@ -511,7 +653,7 @@ test('route controls filter lines and locations, retain clustering, and restore 
       '/api/versions': ['legacy'],
       '/api/versions/legacy/address-check': { state: 'completed' },
       '/api/versions/legacy/review': { totalRecords: 3, pendingCount: 0, acceptedCount: 3, unresolvedCount: 0, readyForNextStep: true, records },
-      '/api/versions/legacy/settings': { startLocation: null, settings: { nmbDrivers: '2' } },
+      '/api/versions/legacy/settings': { startLocation: { label: 'Testdepot', latitude: 50.9, longitude: 3.3 }, settings: { nmbDrivers: '2' } },
       '/api/versions/legacy/matrix-calculation': { state: 'completed' },
       '/api/versions/legacy/route-calculation': { state: 'completed' },
       '/api/versions/legacy/driver-pdfs': { state: 'idle' },

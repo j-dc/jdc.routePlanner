@@ -24,7 +24,7 @@ const responses = {
   '/api/versions': [version],
   [`/api/versions/${versionPath}/address-check`]: { state: 'completed' },
   [`/api/versions/${versionPath}/review`]: { totalRecords: 2, pendingCount: 0, acceptedCount: 2, unresolvedCount: 0, readyForNextStep: true, records },
-  [`/api/versions/${versionPath}/settings`]: { startLocation: null, settings: { nmbDrivers: '2' } },
+  [`/api/versions/${versionPath}/settings`]: { startLocation: { label: 'Testdepot', latitude: 50.9, longitude: 3.3 }, settings: { nmbDrivers: '2' } },
   [`/api/versions/${versionPath}/matrix-calculation`]: { state: 'completed' },
   [`/api/versions/${versionPath}/route-calculation`]: { state: 'completed' },
   [`/api/versions/${versionPath}/driver-pdfs`]: { state: 'idle' },
