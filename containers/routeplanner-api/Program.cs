@@ -335,11 +335,13 @@ app.MapGet("/api/versions/{version}/summary", async (string version, Cancellatio
     if (store is null) return Results.NotFound();
     try
     {
-        var (_, deliveries, _) = await InputCsvStore.ReadDeliveriesAsync(InputCsvStore.InputPath(inputCsvPath, version), int.MaxValue, cancellationToken);
         if (!File.Exists(GetVersionFilePath(version, "address-check.json")))
+        {
+            var (_, deliveries, _) = await InputCsvStore.ReadDeliveriesAsync(InputCsvStore.InputPath(inputCsvPath, version), int.MaxValue, cancellationToken);
             return Results.Ok(new PlanningSummaryResponse(version, deliveries.Count, false, null, null, null));
+        }
         var review = await store.GetAsync(cancellationToken);
-        return Results.Ok(new PlanningSummaryResponse(version, deliveries.Count, true,
+        return Results.Ok(new PlanningSummaryResponse(version, review.TotalRecords, true,
             review.AcceptedCount, review.PendingCount, review.UnresolvedCount));
     }
     catch (Exception exception) when (exception is FileNotFoundException or InvalidDataException or JsonException)

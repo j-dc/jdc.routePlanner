@@ -666,3 +666,18 @@ test('deletion handles legacy data and never follows output directory links', as
   assert.equal((await remove(nested)).status, 204);
   assert.equal(await readFile(`${target}/keep.txt`, 'utf8'), 'keep');
 });
+
+test('planning summaries support older inputs when a valid address review exists', async () => {
+  const version = (await (await upload(csv, 'text/csv', 'Oud aantal')).json()).id;
+  const olderCsv = csv.replace(';Teststad;1;ja;', ';Teststad;;ja;');
+  await writeFile(`/input/ritten-${version}.csv`, olderCsv);
+  await writeVersionFile(version, 'address-check.json', JSON.stringify({
+    inputSha256: createHash('sha256').update(olderCsv).digest('hex'),
+    totalRecords: 1, results: [{ csvRecordNumber: 2, status: 'needs_review', candidates: [] }]
+  }));
+  const response = await fetch(`${baseUrl}/api/versions/${encodeURIComponent(version)}/summary`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    id: version, deliveries: 1, hasReview: true, accepted: 0, pending: 1, unresolved: 0
+  });
+});
