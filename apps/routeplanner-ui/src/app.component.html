@@ -15,6 +15,7 @@
 
   <div class="toast-region" role="status" aria-live="polite">
     <div class="notice success-notice" *ngIf="inputMessage">{{ inputMessage }}</div>
+    <div class="notice success-notice" *ngIf="savedMessage">{{ savedMessage }}</div>
   </div>
 
   <div class="version-bar">
@@ -148,12 +149,11 @@
   </section>
 
   <div class="route-action" *ngIf="document?.readyForNextStep">
-    <button class="accept-button next-step-button" type="button" (click)="showStep('routes')" [disabled]="loading || saving || searching">Bekijk leverlocaties</button>
+    <button class="accept-button next-step-button" type="button" (click)="showStep('routes')" [disabled]="loading || saving || searching">Ga naar Routeplanning</button>
   </div>
 
   <div class="notice error-notice" *ngIf="errorMessage" role="alert">{{ errorMessage }}</div>
   <div class="notice error-notice" *ngIf="checkStatusError" role="alert">{{ checkStatusError }}</div>
-  <div class="notice success-notice" *ngIf="savedMessage" role="status">{{ savedMessage }}</div>
 
   <section class="check-state" *ngIf="checkRunning" role="status">Automatische adrescontrole loopt...</section>
   <section class="check-state" *ngIf="checkBusy" role="status">Er loopt een adrescontrole voor een andere versie.</section>
@@ -285,8 +285,8 @@
     </section>
 
     <section class="detail-panel blank-panel" *ngIf="!activeRecord && document.records.length">
-      <h2>Selecteer een levering</h2>
-      <p>Kies een record uit de lijst om de geocoding te beoordelen.</p>
+      <h2>{{ visibleRecords.length ? 'Selecteer een levering' : 'Geen adressen in dit filter' }}</h2>
+      <p>{{ visibleRecords.length ? 'Kies een record uit de lijst om de geocoding te beoordelen.' : 'Kies een ander filter om andere leveringen te bekijken.' }}</p>
     </section>
   </section>
   </ng-container>

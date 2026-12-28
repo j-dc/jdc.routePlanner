@@ -278,7 +278,7 @@ test('candidate buttons save the selected location directly and handle errors', 
       totalRecords: 2, pendingCount: records.filter(record => record.decision === 'pending').length,
       acceptedCount: records.filter(record => record.decision === 'accepted').length,
       unresolvedCount: records.filter(record => record.decision === 'unresolved').length,
-      readyForNextStep: false, records
+      readyForNextStep: records.every(record => record.decision === 'accepted'), records
     });
     const requests = [];
     let releaseSave;
@@ -335,9 +335,83 @@ test('candidate buttons save the selected location directly and handle errors', 
       path: '/api/versions/legacy/review/3',
       body: { decision: 'unresolved', candidateId: null, notes: 'Niet gevonden' }
     });
+    await page.getByRole('button', { name: 'Kies deze locatie: Eerste 1' }).click();
+    await page.getByText('Locatie bevestigd en opgeslagen.').waitFor();
+    assert.equal(await page.locator('.record-row').count(), 0);
+    assert.equal(await page.locator('[aria-label="Adres beoordelen"]').count(), 0);
+    assert.equal(await page.getByRole('heading', { name: 'Geen adressen in dit filter' }).isVisible(), true);
+    assert.equal(await page.getByRole('button', { name: 'Ga naar Routeplanning' }).isVisible(), true);
     await page.getByRole('button', { name: 'Alles', exact: true }).click();
     await page.locator('.record-row').filter({ hasText: 'CSV-rij 2' }).click();
     assert.match(await page.locator('.candidate.chosen').textContent(), /Tweede/);
+    await page.getByRole('button', { name: 'Onopgelost', exact: true }).click();
+    assert.equal(await page.locator('[aria-label="Adres beoordelen"]').count(), 0);
+    await page.getByRole('button', { name: 'Gereed', exact: true }).click();
+    assert.match(await page.locator('.record-row.selected').textContent(), /CSV-rij 2/);
+    assert.match(await page.locator('.detail-heading .eyebrow').textContent(), /CSV-rij 2/);
+    await page.reload();
+    await page.locator('#version-select').selectOption('legacy');
+    await page.getByRole('heading', { name: 'Geen adressen in dit filter' }).waitFor();
+    assert.equal(await page.locator('[aria-label="Adres beoordelen"]').count(), 0);
+  } finally {
+    await browser.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('review confirmations are temporary toasts and do not move the layout', async () => {
+  await new Promise(resolve => server.listen(18090, '127.0.0.1', resolve));
+  const browser = await chromium.launch({ executablePath: '/usr/bin/chromium-browser', args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    await page.clock.install();
+    const records = [2, 3, 4].map(number => ({
+      csvRecordNumber: number, address: { street: 'Teststraat', houseNumber: String(number), postcode: '1000', municipality: 'Teststad' },
+      decision: 'pending', selectedCandidateId: null, latitude: null, longitude: null,
+      candidates: [{ candidateId: 'N/1', street: 'Teststraat', name: '', houseNumber: '1', postcode: '1000', municipality: 'Teststad',
+        countryCode: 'BE', matchedFields: [], matchedFieldCount: 0, discoveryMethod: '', houseNumberMatchMode: '',
+        isStrongAddressMatch: false, geometryIsValid: true, latitude: 50.9, longitude: 3.3 }],
+      geocodingStatus: 'ambiguous', geocodingReason: '', notes: '', reviewedAtUtc: null
+    }));
+    const review = () => ({
+      totalRecords: records.length, pendingCount: records.filter(record => record.decision === 'pending').length,
+      acceptedCount: records.filter(record => record.decision === 'accepted').length, unresolvedCount: 0,
+      readyForNextStep: false, records
+    });
+    await page.route('https://routing-api.localtest.me/**', async route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      const reply = (status, body) => route.fulfill({ status, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(body) });
+      if (path === '/api/versions') return reply(200, ['legacy']);
+      if (path.endsWith('/address-check')) return reply(200, { state: 'completed' });
+      if (request.method() === 'GET' && path.endsWith('/review')) return reply(200, review());
+      if (request.method() === 'PUT' && /\/review\/\d+$/.test(path)) {
+        const record = records.find(item => item.csvRecordNumber === Number(path.split('/').pop()));
+        Object.assign(record, { decision: 'accepted', selectedCandidateId: 'N/1' });
+        return reply(200, review());
+      }
+      return reply(404, {});
+    });
+    await page.goto('http://127.0.0.1:18090/');
+    await page.locator('#version-select').selectOption('legacy');
+    const layout = page.locator('.review-layout');
+    await layout.waitFor();
+    const layoutTop = () => layout.evaluate(node => node.getBoundingClientRect().top + window.scrollY);
+    const initialTop = await layoutTop();
+    const toast = page.locator('.toast-region .success-notice');
+    await page.getByRole('button', { name: 'Kies deze locatie: Teststraat 1' }).click();
+    await toast.waitFor();
+    assert.equal(await toast.textContent(), 'Locatie bevestigd en opgeslagen.');
+    assert.equal(await layoutTop(), initialTop);
+    await page.clock.fastForward(3000);
+    await page.getByRole('button', { name: 'Kies deze locatie: Teststraat 1' }).click();
+    await page.locator('.detail-heading .eyebrow').filter({ hasText: 'CSV-rij 4' }).waitFor();
+    await page.clock.fastForward(1500);
+    assert.equal(await toast.isVisible(), true);
+    assert.equal(await layoutTop(), initialTop);
+    await page.clock.fastForward(3000);
+    assert.equal(await toast.count(), 0);
+    assert.equal(await layoutTop(), initialTop);
   } finally {
     await browser.close();
     await new Promise(resolve => server.close(resolve));
@@ -459,7 +533,7 @@ test('route controls filter lines and locations, retain clustering, and restore 
     await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'image/png', body: tile }));
     await page.goto('http://127.0.0.1:18090/');
     await page.locator('#version-select').selectOption('legacy');
-    await page.getByRole('button', { name: 'Bekijk leverlocaties' }).click();
+    await page.getByRole('button', { name: 'Ga naar Routeplanning' }).click();
     const group = page.getByRole('group', { name: 'Routes op de kaart' });
     await group.waitFor();
     const map = page.locator('.map');

@@ -53,7 +53,7 @@ try {
   phase = 'website en kaart openen';
   await page.goto(site, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.locator('#version-select').selectOption(version, { timeout: 60000 });
-  await page.getByRole('button', { name: 'Bekijk leverlocaties' }).click({ timeout: 60000 });
+  await page.getByRole('button', { name: 'Ga naar Routeplanning' }).click({ timeout: 60000 });
   const group = page.getByRole('group', { name: 'Routes op de kaart' });
   await group.waitFor({ timeout: 600000 });
   await page.waitForFunction(() => {

@@ -90,6 +90,7 @@ export class AppComponent implements OnInit, OnDestroy {
   private fileSelection = 0;
   private statusTimer: ReturnType<typeof setTimeout> | null = null;
   private inputMessageTimer: ReturnType<typeof setTimeout> | null = null;
+  private savedMessageTimer: ReturnType<typeof setTimeout> | null = null;
   private autoCheckAttempted = false;
   private retryAutoCheckAfterBusy = false;
   private readonly manualSearchResults = new Map<number, string[]>();
@@ -165,6 +166,7 @@ export class AppComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.clearStatusTimer();
     this.clearInputMessage();
+    this.clearSavedMessage();
   }
 
   versionLabel(version: string): string {
@@ -194,7 +196,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.inputError = '';
     this.clearInputMessage();
     this.errorMessage = '';
-    this.savedMessage = '';
+    this.clearSavedMessage();
     this.document = null;
     this.activeRecordNumber = null;
     this.manualSearchResults.clear();
@@ -325,6 +327,12 @@ export class AppComponent implements OnInit, OnDestroy {
     if (this.inputMessageTimer !== null) clearTimeout(this.inputMessageTimer);
     this.inputMessageTimer = null;
     this.inputMessage = '';
+  }
+
+  private clearSavedMessage(): void {
+    if (this.savedMessageTimer !== null) clearTimeout(this.savedMessageTimer);
+    this.savedMessageTimer = null;
+    this.savedMessage = '';
   }
 
   nextInputPhase(): void {
@@ -517,11 +525,8 @@ export class AppComponent implements OnInit, OnDestroy {
         if (version !== this.selectedVersion) return;
         this.document = document;
         this.loading = false;
-        const firstOpen = document.records.find(record => record.decision === 'pending' || record.decision === 'unresolved');
-        const selected = firstOpen ?? document.records[0] ?? null;
-        if (selected) {
-          this.selectRecord(selected);
-        }
+        const firstOpen = this.visibleRecords.find(record => record.decision === 'pending' || record.decision === 'unresolved');
+        this.selectRecord(firstOpen ?? this.visibleRecords[0] ?? null);
       },
       error: error => {
         if (version !== this.selectedVersion) return;
@@ -537,14 +542,14 @@ export class AppComponent implements OnInit, OnDestroy {
     });
   }
 
-  selectRecord(record: ReviewRecord): void {
-    this.activeRecordNumber = record.csvRecordNumber;
-    this.manualSearchQuery = [
+  selectRecord(record: ReviewRecord | null): void {
+    this.activeRecordNumber = record?.csvRecordNumber ?? null;
+    this.manualSearchQuery = record ? [
       [record.address.street, record.address.houseNumber].filter(Boolean).join(' '),
       [record.address.postcode, record.address.municipality].filter(Boolean).join(' '),
-    ].filter(Boolean).join(', ');
-    this.notes = record.notes ?? '';
-    this.savedMessage = '';
+    ].filter(Boolean).join(', ') : '';
+    this.notes = record?.notes ?? '';
+    this.clearSavedMessage();
   }
 
   get manualSearchActive(): boolean {
@@ -572,10 +577,7 @@ export class AppComponent implements OnInit, OnDestroy {
   setFilter(filter: ReviewFilter): void {
     this.filter = filter;
     if (!this.visibleRecords.some(record => record.csvRecordNumber === this.activeRecordNumber)) {
-      const next = this.visibleRecords[0];
-      if (next) {
-        this.selectRecord(next);
-      }
+      this.selectRecord(this.visibleRecords[0] ?? null);
     }
   }
 
@@ -595,7 +597,7 @@ export class AppComponent implements OnInit, OnDestroy {
 
     this.saving = true;
     this.errorMessage = '';
-    this.savedMessage = '';
+    this.clearSavedMessage();
     const currentRecordNumber = this.activeRecord.csvRecordNumber;
     this.http.put<ReviewDocument>(`${this.apiUrl}/api/versions/${encodeURIComponent(this.selectedVersion)}/review/${currentRecordNumber}`, {
       decision,
@@ -605,16 +607,13 @@ export class AppComponent implements OnInit, OnDestroy {
       next: document => {
         this.document = document;
         this.saving = false;
-        this.savedMessage = decision === 'accepted' ? 'Locatie bevestigd.' : 'Als onopgelost opgeslagen.';
-        const nextOpen = document.records.find(record =>
+        const nextOpen = this.visibleRecords.find(record =>
           (record.decision === 'pending' || record.decision === 'unresolved') &&
           record.csvRecordNumber !== currentRecordNumber);
-        const updatedRecord = document.records.find(record => record.csvRecordNumber === currentRecordNumber);
-        const next = nextOpen ?? updatedRecord;
-        if (next) {
-          this.selectRecord(next);
-          this.savedMessage = decision === 'accepted' ? 'Locatie bevestigd en opgeslagen.' : 'Onopgelost gemarkeerd en opgeslagen.';
-        }
+        const updatedRecord = this.visibleRecords.find(record => record.csvRecordNumber === currentRecordNumber);
+        this.selectRecord(nextOpen ?? updatedRecord ?? this.visibleRecords[0] ?? null);
+        this.savedMessage = decision === 'accepted' ? 'Locatie bevestigd en opgeslagen.' : 'Onopgelost gemarkeerd en opgeslagen.';
+        this.savedMessageTimer = setTimeout(() => this.clearSavedMessage(), 4000);
       },
       error: error => {
         this.saving = false;
@@ -637,7 +636,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.searching = true;
     this.manualSearchResults.set(this.activeRecord.csvRecordNumber, []);
     this.errorMessage = '';
-    this.savedMessage = '';
+    this.clearSavedMessage();
     const csvRecordNumber = this.activeRecord.csvRecordNumber;
     this.http.post<PhotonSearchResponse>(`${this.apiUrl}/api/versions/${encodeURIComponent(this.selectedVersion)}/review/${csvRecordNumber}/search`, { query }).subscribe({
       next: response => {

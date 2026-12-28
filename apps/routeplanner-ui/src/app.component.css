@@ -74,7 +74,7 @@ h1 { margin-bottom: 0; font-size: 21px; line-height: 1.15; }
 .notice { margin: 0 0 14px; padding: 11px 14px; border-radius: 6px; font-size: 13px; }
 .error-notice { color: #762820; background: var(--red-pale); border: 1px solid #ecc4bf; }
 .success-notice { color: #174b39; background: var(--mint); border: 1px solid #bfdcca; }
-.toast-region { position: fixed; top: 16px; right: 16px; z-index: 1000; max-width: calc(100vw - 32px); pointer-events: none; }
+.toast-region { position: fixed; top: 16px; right: 16px; z-index: 1000; display: grid; gap: 8px; max-width: calc(100vw - 32px); pointer-events: none; }
 .toast-region .notice { margin: 0; box-shadow: 0 4px 16px #0002; }
 .loading-state { padding: 64px 20px; text-align: center; color: var(--muted); }
 .review-layout { display: grid; grid-template-columns: minmax(310px, 0.85fr) minmax(480px, 1.5fr); min-height: 610px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
