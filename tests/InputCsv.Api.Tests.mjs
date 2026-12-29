@@ -277,6 +277,43 @@ test('manual search returns distinct result IDs including existing candidates', 
   assert.deepEqual(repeated.candidateIds, ['N/2', 'N/1']);
 });
 
+test('manual entry is geocoded, saved as CSV and keeps the chosen location after the address check', async () => {
+  const headers = { 'content-type': 'application/json' };
+  const post = (path, body, extra = {}) => fetch(`${baseUrl}${path}`, { method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify(body) });
+  const search = await post('/api/geocode/search', { query: 'Nieuw 1, 8500 Teststad' });
+  assert.equal(search.status, 200);
+  const location = (await search.json())[0];
+  assert.equal(location.street, 'Nieuw');
+  assert.equal((await post('/api/geocode/search', { query: 'ab' })).status, 400);
+  assert.equal((await post('/api/geocode/search', { query: 'Teststraat' }, { origin: 'https://elders.example' })).status, 403);
+
+  const address = { name: 'Test "Een"', street: 'Straat; deel', houseNumber: '1', postcode: '8500', municipality: 'Teststad', packageCount: 2, comment: '' };
+  const name = 'manueel';
+  const addresses = [{ ...address, location }, { ...address, location: null }];
+  for (const invalid of [[], [{ ...address, street: ' ' }], [{ ...address, packageCount: 0 }], [{ ...address, comment: 'a\nb' }], [null]])
+    assert.equal((await post('/api/manual-versions', { name, addresses: invalid })).status, 400);
+  assert.equal((await post('/api/manual-versions', { name, addresses })).status, 201);
+  assert.equal((await post('/api/manual-versions', { name, addresses })).status, 409);
+  const saved = await readFile(`/input/ritten-${name}.csv`);
+  assert.equal(saved.toString().split('\r\n')[1], '"";"Test ""Een""";"Straat; deel";"1";"8500";"Teststad";"2";"";"";"";""');
+
+  await writeVersionFile(name, 'address-check.json', JSON.stringify({
+    createdAtUtc: '2026-01-01T00:00:00Z',
+    inputSha256: createHash('sha256').update(saved).digest('hex'),
+    totalRecords: 2,
+    results: [2, 3].map(csvRecordNumber => ({ csvRecordNumber, status: 'needs_review', candidates: [] })),
+  }));
+  const review = await (await fetch(`${baseUrl}/api/versions/${name}/review`)).json();
+  assert.equal(review.records[0].decision, 'accepted');
+  assert.equal(review.records[0].selectedCandidateId, 'N/2');
+  assert.equal(review.records[0].latitude, 50);
+  assert.equal(review.records[0].candidates[0].candidateId, 'N/2');
+  assert.equal(review.records[1].decision, 'pending');
+
+  assert.equal((await fetch(`${baseUrl}/api/versions/${name}`, { method: 'DELETE', headers, body: '{}' })).status, 204);
+  await assert.rejects(readFile(`/review/address-selections-${name}.json`), { code: 'ENOENT' });
+});
+
 test('matrix calculation rejects unknown versions and incomplete or stale reviews', async () => {
   const request = { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' };
   assert.equal((await fetch(`${baseUrl}/api/versions/invalid/matrix-calculation`, request)).status, 404);

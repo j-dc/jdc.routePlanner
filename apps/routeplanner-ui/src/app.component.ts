@@ -4,6 +4,7 @@ import { Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import Papa from 'papaparse';
 import { environment } from './environment';
+import { ManualEntryComponent, ManualInputState, emptyManualInput } from './manual-entry.component';
 import { MapLocation, RouteMapComponent } from './route-map.component';
 import { VersionSettingsComponent } from './version-settings.component';
 
@@ -93,7 +94,7 @@ type InputPhase = 'name' | 'file' | 'address' | 'extras';
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouteMapComponent, VersionSettingsComponent],
+  imports: [CommonModule, FormsModule, ManualEntryComponent, RouteMapComponent, VersionSettingsComponent],
   templateUrl: './app.component.html',
   styleUrl: './app.component.css',
 })
@@ -127,6 +128,8 @@ export class AppComponent implements OnInit, OnDestroy {
   versionError = '';
   step: 'input' | 'review' | 'routes' = 'input';
   inputPhase: InputPhase = 'name';
+  inputMethod: 'csv' | 'manual' = 'csv';
+  manualInput: ManualInputState = emptyManualInput();
   csvName = '';
   csvHeaders: string[] = [];
   csvRows: string[][] = [];
@@ -277,6 +280,8 @@ export class AppComponent implements OnInit, OnDestroy {
     this.selectedVersion = version;
     this.versionName = '';
     this.inputPhase = 'name';
+    this.inputMethod = 'csv';
+    this.manualInput = emptyManualInput();
     this.fileSelection++;
     this.csvName = '';
     this.csvHeaders = [];
@@ -667,24 +672,59 @@ export class AppComponent implements OnInit, OnDestroy {
     this.inputError = '';
     this.clearInputMessage();
     this.http.post<{ id: string }>(`${this.apiUrl}/api/versions?name=${encodeURIComponent(this.versionName)}`, csv, { headers: { 'Content-Type': 'text/csv; charset=utf-8' } }).subscribe({
-      next: response => {
-        this.uploading = false;
-        this.document = null;
-        this.activeRecordNumber = null;
-        this.versions = [response.id, ...this.versions.filter(version => version !== response.id)];
-        this.selectedVersion = response.id;
-        this.autoCheckAttempted = false;
-        this.retryAutoCheckAfterBusy = false;
-        const count = this.csvRows.length;
-        this.inputMessage = `${count} ${count === 1 ? 'levering' : 'leveringen'} opgeslagen.`;
-        this.inputMessageTimer = setTimeout(() => this.clearInputMessage(), 4000);
-        this.showStep('review');
-      },
+      next: response => this.finishInput(response.id, this.csvRows.length),
       error: error => {
         this.uploading = false;
         this.inputError = this.errorText(error, 'Het invoerbestand kon niet worden opgeslagen.');
       },
     });
+  }
+
+  setInputMethod(method: 'csv' | 'manual'): void {
+    if (this.uploading) return;
+    this.inputMethod = method;
+    this.inputError = '';
+  }
+
+  get canSaveManual(): boolean {
+    return !this.versionNameError && !this.uploading && this.manualInput.entries.length > 0 && !this.manualInput.searching;
+  }
+
+  saveManual(): void {
+    if (!this.canSaveManual) return;
+    const addresses = this.manualInput.entries.map(entry => ({
+      name: entry.name,
+      street: entry.location.street,
+      houseNumber: entry.location.houseNumber,
+      postcode: entry.location.postcode,
+      municipality: entry.location.municipality,
+      packageCount: entry.packageCount,
+      comment: entry.comment,
+      location: entry.location,
+    }));
+    this.uploading = true;
+    this.inputError = '';
+    this.clearInputMessage();
+    this.http.post<{ id: string }>(`${this.apiUrl}/api/manual-versions`, { name: this.versionName, addresses }).subscribe({
+      next: response => this.finishInput(response.id, addresses.length),
+      error: error => {
+        this.uploading = false;
+        this.inputError = this.errorText(error, 'De adressen konden niet worden opgeslagen.');
+      },
+    });
+  }
+
+  private finishInput(id: string, count: number): void {
+    this.uploading = false;
+    this.document = null;
+    this.activeRecordNumber = null;
+    this.versions = [id, ...this.versions.filter(version => version !== id)];
+    this.selectedVersion = id;
+    this.autoCheckAttempted = false;
+    this.retryAutoCheckAfterBusy = false;
+    this.inputMessage = `${count} ${count === 1 ? 'levering' : 'leveringen'} opgeslagen.`;
+    this.inputMessageTimer = setTimeout(() => this.clearInputMessage(), 4000);
+    this.showStep('review');
   }
 
   get activeRecord(): ReviewRecord | null {

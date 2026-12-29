@@ -1,0 +1,18 @@
+@baseUrl = https://routing-api.localtest.me
+
+### Adres opzoeken via de lokale geocoder
+POST {{baseUrl}}/api/geocode/search
+Content-Type: application/json
+
+{ "query": "Teststraat 1, 1000 Teststad" }
+
+### Nieuwe routeplanning uit manueel ingegeven adressen
+POST {{baseUrl}}/api/manual-versions
+Content-Type: application/json
+
+{
+  "name": "Voorbeeld manueel",
+  "addresses": [
+    { "name": "Voorbeeld", "street": "Teststraat", "houseNumber": "1", "postcode": "1000", "municipality": "Teststad", "packageCount": 1, "comment": "", "location": null }
+  ]
+}

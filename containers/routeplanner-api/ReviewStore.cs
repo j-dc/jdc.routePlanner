@@ -270,6 +270,13 @@ public sealed class ReviewStore
 
         var now = DateTimeOffset.UtcNow;
         var records = report.Results.Select(result => CreateReviewRecord(result, csvAddresses[result.CsvRecordNumber])).ToList();
+        var selections = await ManualInput.ReadSelectionsAsync(ManualInput.SelectionsPath(_reviewPath), cancellationToken);
+        if (selections is not null && string.Equals(selections.InputSha256,
+            Convert.ToHexString(SHA256.HashData(inputBytes)), StringComparison.OrdinalIgnoreCase))
+        {
+            records = records.Select(record => selections.Records.TryGetValue(record.CsvRecordNumber, out var selected)
+                ? ApplySelection(record, selected, now) : record).ToList();
+        }
         var document = new ReviewDocument
         {
             SourceFingerprint = fingerprint,
@@ -282,6 +289,23 @@ public sealed class ReviewStore
 
         await WriteAtomicallyAsync(document, cancellationToken);
         return document;
+    }
+
+    private static ReviewRecord ApplySelection(ReviewRecord record, GeocodingCandidate selected, DateTimeOffset now)
+    {
+        var candidate = record.Candidates.FirstOrDefault(item => item.GeometryIsValid &&
+            string.Equals(item.CandidateId, selected.CandidateId, StringComparison.OrdinalIgnoreCase));
+        return record with
+        {
+            Candidates = candidate is null
+                ? [.. record.Candidates.Where(item => !string.Equals(item.CandidateId, selected.CandidateId, StringComparison.OrdinalIgnoreCase)), selected]
+                : record.Candidates,
+            Decision = ReviewDecision.Accepted,
+            SelectedCandidateId = (candidate ?? selected).CandidateId,
+            Latitude = (candidate ?? selected).Latitude,
+            Longitude = (candidate ?? selected).Longitude,
+            ReviewedAtUtc = now
+        };
     }
 
     private static ReviewRecord CreateReviewRecord(AddressCheckResult result, CsvAddress csvAddress)

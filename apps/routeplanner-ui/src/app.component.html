@@ -91,7 +91,7 @@
       <span *ngIf="csvRows.length">{{ csvRows.length }} leveringen</span>
     </div>
     <p class="input-progress" aria-live="polite">
-      {{ inputPhase === 'name' ? '1 van 4 · Versienaam' : inputPhase === 'file' ? '2 van 4 · Bestand' : inputPhase === 'address' ? '3 van 4 · Adreskolommen' : '4 van 4 · Extra kolommen' }}
+      {{ inputPhase === 'name' ? '1 van 4 · Versienaam' : inputPhase === 'file' ? (inputMethod === 'manual' ? '2 van 2 · Adressen ingeven' : '2 van 4 · Bestand') : inputPhase === 'address' ? '3 van 4 · Adreskolommen' : '4 van 4 · Extra kolommen' }}
     </p>
     <div class="file-field" *ngIf="inputPhase === 'name'">
       <label for="version-name">Naam van de routeplanning</label>
@@ -99,7 +99,12 @@
       <p id="version-name-help">Gebruik letters zonder accenten, cijfers, spaties, koppeltekens en underscores.</p>
       <p class="notice error-notice" *ngIf="versionName && versionNameError" role="alert">{{ versionNameError }}</p>
     </div>
-    <div class="file-field" *ngIf="inputPhase === 'file'">
+    <div class="input-method" role="group" aria-label="Manier van invoeren" *ngIf="inputPhase === 'file'">
+      <button type="button" [class.active]="inputMethod === 'csv'" [attr.aria-pressed]="inputMethod === 'csv'" (click)="setInputMethod('csv')" [disabled]="uploading">CSV uploaden</button>
+      <button type="button" [class.active]="inputMethod === 'manual'" [attr.aria-pressed]="inputMethod === 'manual'" (click)="setInputMethod('manual')" [disabled]="uploading">Adressen manueel ingeven</button>
+    </div>
+    <app-manual-entry *ngIf="inputPhase === 'file' && inputMethod === 'manual'" [state]="manualInput" [disabled]="uploading"></app-manual-entry>
+    <div class="file-field" *ngIf="inputPhase === 'file' && inputMethod === 'csv'">
       <label for="csv-file">CSV-bestand</label>
       <input id="csv-file" type="file" accept=".csv,text/csv" (change)="selectCsv($event)" [disabled]="uploading || versionsLoading">
       <p>UTF-8, met een kopregel.</p>
@@ -149,8 +154,10 @@
     <div class="notice error-notice" *ngIf="inputError" role="alert">{{ inputError }}</div>
     <div class="input-actions">
       <button class="back-button" type="button" *ngIf="inputPhase !== 'name'" (click)="previousInputPhase()" [disabled]="uploading">Vorige</button>
-      <button class="accept-button" type="button" *ngIf="inputPhase !== 'extras'" (click)="nextInputPhase()"
+      <button class="accept-button" type="button" *ngIf="inputPhase !== 'extras' && !(inputPhase === 'file' && inputMethod === 'manual')" (click)="nextInputPhase()"
         [disabled]="uploading || (inputPhase === 'name' && (!!versionNameError || versionsLoading)) || (inputPhase === 'file' && !csvRows.length) || (inputPhase === 'address' && !mappingValid)">Volgende</button>
+      <button class="accept-button" type="button" *ngIf="inputPhase === 'file' && inputMethod === 'manual'" (click)="saveManual()"
+        [disabled]="!canSaveManual">{{ uploading ? 'Opslaan…' : 'Invoer opslaan' }}</button>
       <button class="accept-button" type="button" *ngIf="inputPhase === 'extras'" (click)="uploadCsv()"
         [disabled]="!!versionNameError || !mappingValid || uploading || (invalidPackageCountRecords.length > 0 && !defaultInvalidPackageCounts)">{{ uploading ? 'Opslaan…' : 'Invoer opslaan' }}</button>
     </div>

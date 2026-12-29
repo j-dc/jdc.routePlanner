@@ -22,6 +22,74 @@ const serve = async (request, response) => {
 };
 const server = createServer(serve);
 
+test('manual entry geocodes each address and saves the chosen locations', async () => {
+  await new Promise(resolve => server.listen(18090, '127.0.0.1', resolve));
+  const browser = await chromium.launch({ executablePath: '/usr/bin/chromium-browser', args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    const queries = [];
+    let saved;
+    const found = (street, houseNumber, osmId) => ({ label: `${street} ${houseNumber}, 1000 Teststad`, street, houseNumber,
+      postcode: '1000', municipality: 'Teststad', latitude: 50, longitude: 4, osmType: 'N', osmId });
+    await page.route('https://routing-api.localtest.me/**', route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      const reply = (status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body),
+        headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' } });
+      if (request.method() === 'OPTIONS') return reply(204, {});
+      if (path === '/api/geocode/search') {
+        const { query } = request.postDataJSON();
+        queries.push(query);
+        return reply(200, query.startsWith('Teststraat')
+          ? [found('Teststraat', '1', 1), { ...found('Teststraat', '', 2), label: 'Teststraat, 1000 Teststad' }]
+          : [found('Andere straat', '9', 9)]);
+      }
+      if (path === '/api/manual-versions') {
+        saved = request.postDataJSON();
+        return reply(201, { id: saved.name });
+      }
+      if (path.endsWith('/review')) return reply(404, {});
+      if (path.endsWith('/address-check')) return reply(request.method() === 'POST' ? 202 : 200, { state: 'running' });
+      return reply(200, []);
+    });
+    await page.goto('http://127.0.0.1:18090/');
+    await page.getByLabel('Naam van de routeplanning').fill('Manueel');
+    await page.getByRole('button', { name: 'Volgende' }).click();
+    await page.getByRole('button', { name: 'Adressen manueel ingeven' }).click();
+    const save = page.getByRole('button', { name: 'Invoer opslaan' });
+    const search = page.getByRole('button', { name: 'Zoek', exact: true });
+    const address = page.getByRole('searchbox', { name: 'Zoek leveradres' });
+    const results = page.getByRole('list', { name: 'Zoekresultaten' }).locator(':scope > li');
+    assert.equal(await save.isDisabled(), true);
+    assert.equal(await search.isDisabled(), true);
+
+    await page.getByLabel('Aantal').fill('3');
+    await address.fill('Teststraat 1 Teststad');
+    await address.press('Enter');
+    assert.equal(await results.nth(1).getByRole('button', { name: 'Kies' }).isDisabled(), true);
+    await results.nth(0).getByRole('button', { name: 'Kies' }).click();
+    assert.equal(await address.inputValue(), '');
+    assert.equal(await page.getByLabel('Aantal').inputValue(), '1');
+    for (const query of ['Andere straat 9', 'Andere straat 9']) {
+      await address.fill(query);
+      await search.click();
+      await results.nth(0).getByRole('button', { name: 'Kies' }).click();
+    }
+    const entries = page.getByRole('list', { name: 'Ingegeven adressen' }).locator(':scope > li');
+    await page.getByRole('button', { name: 'Verwijder adres 3' }).click();
+    assert.equal(await entries.count(), 2);
+    assert.equal(queries[0], 'Teststraat 1 Teststad');
+    await save.click();
+    await page.locator('.step-button[aria-current="step"]').filter({ hasText: 'Geocoding' }).waitFor();
+    assert.equal(saved.name, 'Manueel');
+    assert.deepEqual(saved.addresses.map(entry => [entry.street, entry.packageCount, entry.location.osmId]),
+      [['Teststraat', 3, 1], ['Andere straat', 1, 9]]);
+  } finally {
+    await browser.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 test('CSV field selection validates and optionally defaults invalid package counts', async () => {
   await new Promise(resolve => server.listen(18090, '127.0.0.1', resolve));
   const browser = await chromium.launch({ executablePath: '/usr/bin/chromium-browser', args: ['--no-sandbox'] });

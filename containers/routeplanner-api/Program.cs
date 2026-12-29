@@ -407,6 +407,8 @@ app.MapDelete("/api/versions/{version}", async (string version, HttpRequest requ
                     File.Delete(path);
         }
         File.Delete(currentReview);
+        var selectionsPath = ManualInput.SelectionsPath(currentReview);
+        if (File.Exists(selectionsPath)) File.Delete(selectionsPath);
         File.Delete(InputCsvStore.InputPath(inputCsvPath, version));
         reviewStores.TryRemove(version, out _);
         settingsStores.TryRemove(version, out _);
@@ -838,6 +840,70 @@ app.MapPost("/api/versions", async (HttpRequest request, CancellationToken cance
         return Results.Problem("The input directory is not writable by the API.", statusCode: StatusCodes.Status500InternalServerError);
     }
 }).WithMetadata(new RequestSizeLimitAttribute(10 * 1024 * 1024));
+
+app.MapPost("/api/geocode/search", async (PhotonSearchRequest body, HttpRequest request, HttpClient client, CancellationToken cancellationToken) =>
+{
+    if (!HasAllowedJsonOrigin(request))
+        return Results.Problem("Invalid request origin or content type.", statusCode: 403);
+    try { return Results.Ok(await SettingsStore.SearchAsync(client, new Uri(photonApiBaseUrl, UriKind.Absolute), body.Query, cancellationToken)); }
+    catch (ArgumentException exception) { return Results.Problem(exception.Message, statusCode: StatusCodes.Status400BadRequest); }
+    catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException)
+    {
+        return Results.Problem("De lokale Photon-geocoder is niet beschikbaar.", statusCode: StatusCodes.Status502BadGateway);
+    }
+})
+.WithName("SearchAddress")
+.WithSummary("Search an address with the local geocoder")
+.Produces<IReadOnlyList<StartLocation>>()
+.ProducesProblem(StatusCodes.Status400BadRequest)
+.ProducesProblem(StatusCodes.Status403Forbidden)
+.ProducesProblem(StatusCodes.Status502BadGateway);
+
+app.MapPost("/api/manual-versions", async (ManualPlanningRequest body, HttpRequest request, CancellationToken cancellationToken) =>
+{
+    if (!HasAllowedJsonOrigin(request))
+        return Results.Problem("Invalid request origin or content type.", statusCode: 403);
+    try
+    {
+        var (csv, records) = ManualInput.Build(body.Addresses);
+        using var input = new MemoryStream(csv);
+        var version = await InputCsvStore.SaveAsync(input, inputCsvPath, outputDirectory, reviewPath, body.Name ?? string.Empty, cancellationToken);
+        try
+        {
+            await ManualInput.WriteSelectionsAsync(ManualInput.SelectionsPath(GetReviewFilePath(version)), new ManualSelections
+            {
+                InputSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(csv)),
+                Records = records
+            }, cancellationToken);
+        }
+        catch
+        {
+            File.Delete(InputCsvStore.InputPath(inputCsvPath, version));
+            throw;
+        }
+        return Results.Created($"/api/versions/{Uri.EscapeDataString(version)}", new { id = version });
+    }
+    catch (VersionAlreadyExistsException)
+    {
+        return Results.Problem("Deze versienaam of bijbehorende uitvoer bestaat al. Kies een andere naam.", statusCode: StatusCodes.Status409Conflict);
+    }
+    catch (Exception exception) when (exception is InvalidDataException or ArgumentException)
+    {
+        return Results.Problem(exception.Message, statusCode: StatusCodes.Status400BadRequest);
+    }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+    {
+        return Results.Problem("De invoer kon niet worden opgeslagen.", statusCode: StatusCodes.Status500InternalServerError);
+    }
+})
+.WithMetadata(new RequestSizeLimitAttribute(2 * 1024 * 1024))
+.WithName("CreateManualPlanning")
+.WithSummary("Create a planning from manually entered addresses")
+.Produces(StatusCodes.Status201Created)
+.ProducesProblem(StatusCodes.Status400BadRequest)
+.ProducesProblem(StatusCodes.Status403Forbidden)
+.ProducesProblem(StatusCodes.Status409Conflict)
+.ProducesProblem(StatusCodes.Status500InternalServerError);
 
 app.MapGet("/api/versions/{version}/review", async (string version, CancellationToken cancellationToken) =>
 {
