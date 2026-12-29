@@ -697,6 +697,10 @@ test('route setup wizard persists ordered settings, resumes and supports later e
       if (path.endsWith('/review')) return reply(200, { totalRecords: 3, pendingCount: 0, acceptedCount: 3, unresolvedCount: 0, readyForNextStep: true, records });
       if (path.endsWith('/settings') && request.method() === 'GET') return reply(200, data);
       if (path.endsWith('/start-location/search')) return reply(200, [depot]);
+      if (path.endsWith('/start-location') && request.method() === 'DELETE') {
+        delete data.startLocation;
+        return reply(204, {});
+      }
       if (path.endsWith('/start-location') && request.method() === 'PUT') {
         data.startLocation = request.postDataJSON();
         return reply(200, data.startLocation);
@@ -722,9 +726,18 @@ test('route setup wizard persists ordered settings, resumes and supports later e
     const next = page.getByRole('button', { name: 'Volgende', exact: true });
     assert.equal(await next.isDisabled(), true);
     assert.equal(await page.locator('.map').count(), 0);
-    await page.getByRole('searchbox', { name: 'Zoeken in Photon' }).fill('Testdepot');
-    await page.getByRole('button', { name: 'Zoek', exact: true }).click();
-    await page.getByRole('button', { name: /^Gebruik deze locatie/ }).click();
+    const startSearch = page.getByRole('searchbox', { name: 'Zoeken in Photon' });
+    const chooseDepot = async () => {
+      await startSearch.fill('Testdepot');
+      await page.getByRole('button', { name: 'Zoek', exact: true }).click();
+      await page.getByRole('button', { name: /^Gebruik deze locatie/ }).click();
+      await page.getByRole('button', { name: 'Verwijderen' }).waitFor();
+      assert.equal(await startSearch.count(), 0);
+    };
+    await chooseDepot();
+    await page.getByRole('button', { name: 'Verwijderen' }).click();
+    await startSearch.waitFor();
+    await chooseDepot();
     await next.click();
     await page.getByLabel('Aantal chauffeurs', { exact: true }).fill('4');
     assert.equal(await next.isDisabled(), true);

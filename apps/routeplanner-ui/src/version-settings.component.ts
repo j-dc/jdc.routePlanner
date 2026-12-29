@@ -119,9 +119,11 @@ interface RouteResult extends RoutePlan {
           <span>{{ start.latitude | number:'1.5-6' }}, {{ start.longitude | number:'1.5-6' }}</span>
           <button type="button" class="danger" (click)="clearStart()" [disabled]="startBusy">Verwijderen</button>
         </p>
-        <ng-template #noStart><p class="settings-empty">Nog geen startlocatie ingesteld.</p></ng-template>
-        <app-photon-search inputId="start-search" [(query)]="startQuery" [busy]="startBusy" [searched]="startSearched"
-          [results]="startResults" (search)="searchStart()" (choose)="chooseStart($event)"></app-photon-search>
+        <ng-template #noStart>
+          <p class="settings-empty">Nog geen startlocatie ingesteld.</p>
+          <app-photon-search inputId="start-search" [(query)]="startQuery" [busy]="startBusy" [searched]="startSearched"
+            [results]="startResults" (search)="searchStart()" (choose)="chooseStart($event)"></app-photon-search>
+        </ng-template>
       </div>
     </ng-template>
     <section class="settings" *ngIf="settingsLoaded && setupComplete" aria-labelledby="route-calculation-title">
