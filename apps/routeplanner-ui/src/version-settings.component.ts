@@ -3,6 +3,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Component, EventEmitter, Input, OnChanges, OnDestroy, Output, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { environment } from './environment';
+import { PhotonSearchComponent } from './photon-search.component';
 
 interface StartLocation { label: string; latitude: number; longitude: number; [field: string]: unknown; }
 interface SettingRow { key: string; value: string; saved: string; busy: boolean; }
@@ -23,7 +24,7 @@ interface RouteResult extends RoutePlan {
 @Component({
   selector: 'app-version-settings',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, PhotonSearchComponent],
   template: `
     <p class="settings-error" *ngIf="!settingsLoaded && error" role="alert">{{ error }}
       <button type="button" (click)="ngOnChanges()" [disabled]="loading">Opnieuw proberen</button>
@@ -119,17 +120,8 @@ interface RouteResult extends RoutePlan {
           <button type="button" class="danger" (click)="clearStart()" [disabled]="startBusy">Verwijderen</button>
         </p>
         <ng-template #noStart><p class="settings-empty">Nog geen startlocatie ingesteld.</p></ng-template>
-        <form class="settings-add" (ngSubmit)="searchStart()">
-          <input name="start-query" type="search" placeholder="Zoek adres in Photon" minlength="3" maxlength="200" [(ngModel)]="startQuery" aria-label="Zoek startlocatie">
-          <button type="submit" [disabled]="startQuery.trim().length < 3 || startBusy">{{ startBusy ? 'Bezig…' : 'Zoek' }}</button>
-        </form>
-        <p class="settings-empty" *ngIf="startSearched && !startResults.length">Geen resultaten gevonden.</p>
-        <ul class="settings-list" *ngIf="startResults.length">
-          <li class="start-result" *ngFor="let result of startResults">
-            <span>{{ result.label }}</span>
-            <button type="button" (click)="chooseStart(result)" [disabled]="startBusy">Kies</button>
-          </li>
-        </ul>
+        <app-photon-search inputId="start-search" [(query)]="startQuery" [busy]="startBusy" [searched]="startSearched"
+          [results]="startResults" (search)="searchStart()" (choose)="chooseStart($event)"></app-photon-search>
       </div>
     </ng-template>
     <section class="settings" *ngIf="settingsLoaded && setupComplete" aria-labelledby="route-calculation-title">
@@ -202,10 +194,8 @@ interface RouteResult extends RoutePlan {
     h2 { margin: 0 0 12px; color: var(--ink); font-size: 19px; }
     h3 { margin: 16px 0 8px; color: var(--ink); font-size: 15px; }
     .settings-current { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 13px; }
-    .start-result { grid-template-columns: minmax(0, 1fr) auto !important; font-size: 13px; }
     .settings-list { margin: 0 0 14px; padding: 0; list-style: none; }
-    .settings-list li, .settings-add { display: grid; grid-template-columns: minmax(120px, 200px) minmax(0, 1fr) auto auto; gap: 8px; align-items: center; margin-bottom: 8px; }
-    .settings-add { grid-template-columns: minmax(120px, 200px) minmax(0, 1fr) auto; }
+    .settings-list li { display: grid; grid-template-columns: minmax(120px, 200px) minmax(0, 1fr) auto auto; gap: 8px; align-items: center; margin-bottom: 8px; }
     .calculation-actions { display: flex; flex-wrap: wrap; gap: 8px; }
     .wizard-field { display: grid; gap: 8px; max-width: 580px; }
     .wizard-field p { margin: 0; }

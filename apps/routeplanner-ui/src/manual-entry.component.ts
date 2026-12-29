@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { Component, Input, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { environment } from './environment';
+import { PhotonSearchComponent } from './photon-search.component';
 
 export interface FoundLocation {
   label: string;
@@ -42,27 +43,18 @@ export function emptyManualInput(): ManualInputState {
 @Component({
   selector: 'app-manual-entry',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, PhotonSearchComponent],
   template: `
     <div class="manual-fields">
       <label>Naam<input name="name" [(ngModel)]="state.name" maxlength="300" [disabled]="disabled"></label>
       <label>Aantal<input name="packageCount" type="number" min="1" step="1" [(ngModel)]="state.packageCount" [disabled]="disabled"></label>
       <label>Opmerking<input name="comment" [(ngModel)]="state.comment" maxlength="300" [disabled]="disabled"></label>
     </div>
-    <form class="manual-search" (ngSubmit)="search()">
-      <input name="address-query" type="search" placeholder="Zoek adres in Photon" aria-label="Zoek leveradres"
-        minlength="3" maxlength="200" [(ngModel)]="state.query" [disabled]="disabled">
-      <button class="accept-button" type="submit" [disabled]="disabled || state.query.trim().length < 3 || state.searching">{{ state.searching ? 'Bezig…' : 'Zoek' }}</button>
-    </form>
+    <app-photon-search inputId="delivery-search" [(query)]="state.query" [busy]="state.searching" [disabled]="disabled"
+      [searched]="state.searched" [results]="state.results" [chooseDisabled]="!packageCountValid" [blockedReason]="blockedReason"
+      (search)="search()" (choose)="choose($event)"></app-photon-search>
     <p class="manual-missing" *ngIf="state.error" role="alert">{{ state.error }}</p>
-    <p class="mapping-note" *ngIf="state.searched && !state.results.length">Geen resultaten gevonden.</p>
     <p class="manual-missing" *ngIf="!packageCountValid" role="alert">Geef een geheel aantal van minstens 1 op.</p>
-    <ul class="manual-results" *ngIf="state.results.length" aria-label="Zoekresultaten">
-      <li *ngFor="let result of state.results">
-        <span>{{ result.label }}<small *ngIf="!complete(result)">Onvolledig adres: vul straat, huisnummer en gemeente aan in de zoekopdracht.</small></span>
-        <button class="accept-button" type="button" (click)="choose(result)" [disabled]="disabled || !complete(result) || !packageCountValid">Kies</button>
-      </li>
-    </ul>
 
     <p class="mapping-note" *ngIf="!state.entries.length">Nog geen adressen toegevoegd.</p>
     <ol class="manual-list" *ngIf="state.entries.length" aria-label="Ingegeven adressen">
@@ -92,6 +84,9 @@ export class ManualEntryComponent {
   complete(location: FoundLocation): boolean {
     return [location.street, location.houseNumber, location.postcode, location.municipality].every(value => !!value?.trim());
   }
+
+  readonly blockedReason = (location: FoundLocation): string =>
+    this.complete(location) ? '' : 'Onvolledig adres: vul straat, huisnummer en gemeente aan in de zoekopdracht.';
 
   search(): void {
     const state = this.state;

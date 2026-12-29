@@ -58,7 +58,7 @@ test('manual entry geocodes each address and saves the chosen locations', async 
     await page.getByRole('button', { name: 'Adressen manueel ingeven' }).click();
     const save = page.getByRole('button', { name: 'Invoer opslaan' });
     const search = page.getByRole('button', { name: 'Zoek', exact: true });
-    const address = page.getByRole('searchbox', { name: 'Zoek leveradres' });
+    const address = page.getByRole('searchbox', { name: 'Zoeken in Photon' });
     const results = page.getByRole('list', { name: 'Zoekresultaten' }).locator(':scope > li');
     assert.equal(await save.isDisabled(), true);
     assert.equal(await search.isDisabled(), true);
@@ -66,14 +66,14 @@ test('manual entry geocodes each address and saves the chosen locations', async 
     await page.getByLabel('Aantal').fill('3');
     await address.fill('Teststraat 1 Teststad');
     await address.press('Enter');
-    assert.equal(await results.nth(1).getByRole('button', { name: 'Kies' }).isDisabled(), true);
-    await results.nth(0).getByRole('button', { name: 'Kies' }).click();
+    assert.equal(await results.nth(1).getByRole('button', { name: /^Gebruik deze locatie/ }).isDisabled(), true);
+    await results.nth(0).getByRole('button', { name: /^Gebruik deze locatie/ }).click();
     assert.equal(await address.inputValue(), '');
     assert.equal(await page.getByLabel('Aantal').inputValue(), '1');
     for (const query of ['Andere straat 9', 'Andere straat 9']) {
       await address.fill(query);
       await search.click();
-      await results.nth(0).getByRole('button', { name: 'Kies' }).click();
+      await results.nth(0).getByRole('button', { name: /^Gebruik deze locatie/ }).click();
     }
     const entries = page.getByRole('list', { name: 'Ingegeven adressen' }).locator(':scope > li');
     await page.getByRole('button', { name: 'Verwijder adres 3' }).click();
@@ -460,12 +460,12 @@ test('candidate buttons save the selected location directly and handle errors', 
     });
     await page.goto('http://127.0.0.1:18090/');
     await page.locator('#version-select').selectOption('legacy');
-    const first = page.getByRole('button', { name: 'Kies deze locatie: Eerste 1' });
-    const second = page.getByRole('button', { name: 'Kies deze locatie: Tweede 1' });
+    const first = page.getByRole('button', { name: 'Gebruik deze locatie: Eerste 1' });
+    const second = page.getByRole('button', { name: 'Gebruik deze locatie: Tweede 1' });
     await first.waitFor();
     assert.equal(await page.locator('input[type="radio"]').count(), 0);
     assert.equal(await page.getByRole('button', { name: 'Bevestig locatie' }).count(), 0);
-    assert.equal(await page.getByRole('button', { name: 'Kies deze locatie: Ongeldig 1' }).isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: 'Gebruik deze locatie: Ongeldig 1' }).isDisabled(), true);
     await page.locator('#review-notes').fill('Controle');
     await first.click();
     await page.getByText('Opslaan mislukt.').waitFor();
@@ -494,7 +494,7 @@ test('candidate buttons save the selected location directly and handle errors', 
       body: { decision: 'unresolved', candidateId: null, notes: 'Niet gevonden' }
     });
     const geometryStart = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/osm-geometry'));
-    await page.getByRole('button', { name: 'Kies deze locatie: Eerste 1' }).click();
+    await page.getByRole('button', { name: 'Gebruik deze locatie: Eerste 1' }).click();
     await geometryStart;
     assert.equal(geometryStarts, 1);
     await page.getByText('Locatie bevestigd en opgeslagen.').waitFor();
@@ -569,12 +569,12 @@ test('review confirmations are temporary toasts and do not move the layout', asy
     const layoutTop = () => layout.evaluate(node => node.getBoundingClientRect().top + window.scrollY);
     const initialTop = await layoutTop();
     const toast = page.locator('.toast-region .success-notice');
-    await page.getByRole('button', { name: 'Kies deze locatie: Teststraat 1' }).click();
+    await page.getByRole('button', { name: 'Gebruik deze locatie: Teststraat 1' }).click();
     await toast.waitFor();
     assert.equal(await toast.textContent(), 'Locatie bevestigd en opgeslagen.');
     assert.equal(await layoutTop(), initialTop);
     await page.clock.fastForward(3000);
-    await page.getByRole('button', { name: 'Kies deze locatie: Teststraat 1' }).click();
+    await page.getByRole('button', { name: 'Gebruik deze locatie: Teststraat 1' }).click();
     await page.locator('.detail-heading .eyebrow').filter({ hasText: 'CSV-rij 4' }).waitFor();
     await page.clock.fastForward(1500);
     assert.equal(await toast.isVisible(), true);
@@ -722,9 +722,9 @@ test('route setup wizard persists ordered settings, resumes and supports later e
     const next = page.getByRole('button', { name: 'Volgende', exact: true });
     assert.equal(await next.isDisabled(), true);
     assert.equal(await page.locator('.map').count(), 0);
-    await page.getByLabel('Zoek startlocatie').fill('Testdepot');
+    await page.getByRole('searchbox', { name: 'Zoeken in Photon' }).fill('Testdepot');
     await page.getByRole('button', { name: 'Zoek', exact: true }).click();
-    await page.getByRole('button', { name: 'Kies', exact: true }).click();
+    await page.getByRole('button', { name: /^Gebruik deze locatie/ }).click();
     await next.click();
     await page.getByLabel('Aantal chauffeurs', { exact: true }).fill('4');
     assert.equal(await next.isDisabled(), true);

@@ -5,6 +5,7 @@ import { FormsModule } from '@angular/forms';
 import Papa from 'papaparse';
 import { environment } from './environment';
 import { ManualEntryComponent, ManualInputState, emptyManualInput } from './manual-entry.component';
+import { PhotonSearchComponent } from './photon-search.component';
 import { MapLocation, RouteMapComponent } from './route-map.component';
 import { VersionSettingsComponent } from './version-settings.component';
 
@@ -94,7 +95,7 @@ type InputPhase = 'name' | 'file' | 'address' | 'extras';
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [CommonModule, FormsModule, ManualEntryComponent, RouteMapComponent, VersionSettingsComponent],
+  imports: [CommonModule, FormsModule, ManualEntryComponent, PhotonSearchComponent, RouteMapComponent, VersionSettingsComponent],
   templateUrl: './app.component.html',
   styleUrl: './app.component.css',
 })

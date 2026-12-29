@@ -274,22 +274,8 @@
         <span>{{ record.candidates.length }} gevonden</span>
       </div>
 
-      <form class="manual-search" [class.search-highlight]="manualSearchActive" (ngSubmit)="searchPhoton()">
-        <label for="photon-search">Extra zoeken in Photon</label>
-        <div class="manual-search-controls">
-          <input
-            id="photon-search"
-            name="photon-search"
-            type="search"
-            [(ngModel)]="manualSearchQuery"
-            [disabled]="searching || saving"
-            autocomplete="off">
-          <button type="submit" [disabled]="searching || saving || manualSearchQuery.trim().length < 3">
-            {{ searching ? 'Zoeken…' : 'Zoek' }}
-          </button>
-        </div>
-        <span class="manual-search-caption">Zoekt alleen in de lokale Photon-database voor België.</span>
-      </form>
+      <app-photon-search inputId="photon-search" [(query)]="manualSearchQuery" [busy]="searching" [disabled]="saving"
+        [highlight]="manualSearchActive" (search)="searchPhoton()"></app-photon-search>
 
       <fieldset class="candidate-list" *ngIf="record.candidates.length; else noCandidates">
         <legend class="visually-hidden">Geocodingkandidaten</legend>
@@ -310,8 +296,8 @@
             </span>
           <button class="accept-button candidate-choose" type="button" (click)="saveDecision('accepted', candidate.candidateId)"
             [disabled]="saving || searching || !candidate.geometryIsValid"
-            [attr.aria-label]="'Kies deze locatie: ' + (candidate.street || candidate.name || 'Naamloze locatie') + (candidate.houseNumber ? ' ' + candidate.houseNumber : '')">
-            Kies deze locatie
+            [attr.aria-label]="'Gebruik deze locatie: ' + (candidate.street || candidate.name || 'Naamloze locatie') + (candidate.houseNumber ? ' ' + candidate.houseNumber : '')">
+            Gebruik deze locatie
           </button>
           <a
             class="candidate-map-link"
