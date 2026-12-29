@@ -102,7 +102,7 @@
     <div class="file-field" *ngIf="inputPhase === 'file'">
       <label for="csv-file">CSV-bestand</label>
       <input id="csv-file" type="file" accept=".csv,text/csv" (change)="selectCsv($event)" [disabled]="uploading || versionsLoading">
-      <p>UTF-8, met een kopregel. Het oorspronkelijke bestand blijft in je browser.</p>
+      <p>UTF-8, met een kopregel.</p>
       <p *ngIf="csvName">Geselecteerd: {{ csvName }}</p>
     </div>
     <ng-container *ngIf="inputPhase === 'address'">
