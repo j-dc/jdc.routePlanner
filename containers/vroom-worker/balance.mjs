@@ -40,24 +40,7 @@ export function splitTrips(route) {
   return trips;
 }
 
-export function createOldGroups(routeLabels, locations) {
-  if (!routeLabels.some(label => label.length > 0)) return null;
-  const groups = new Map(), unassignedRecords = [];
-  const indices = routeLabels.map((_, index) => index + 1)
-    .sort((a, b) => locations[a].csvRecordNumber - locations[b].csvRecordNumber);
-  for (const index of indices) {
-    const label = routeLabels[index - 1];
-    if (!label) {
-      unassignedRecords.push(locations[index].csvRecordNumber);
-      continue;
-    }
-    if (!groups.has(label)) groups.set(label, []);
-    groups.get(label).push(index);
-  }
-  return { groups, unassignedRecords };
-}
-
-function tripInfo(route, packageCounts) {
+function tripInfo(route, deliveryUnits) {
   const segments = [], loads = [0], sizes = [0];
   let segment = 0;
   for (const index of route) {
@@ -67,7 +50,7 @@ function tripInfo(route, packageCounts) {
       loads.push(0);
       sizes.push(0);
     } else {
-      loads[segment] += packageCounts[index];
+      loads[segment] += deliveryUnits[index];
       sizes[segment]++;
     }
   }
@@ -75,7 +58,7 @@ function tripInfo(route, packageCounts) {
 }
 
 export function balanceRoutes(initial, durations, distances, locationIds, serviceSecondsPerVisit,
-  packageCounts, capacity, reloadSeconds, maxDifferenceSeconds) {
+  deliveryUnits, capacity, reloadSeconds, maxDifferenceSeconds) {
   const routes = initial.map(route => [...route]);
   const times = routes.map(route => routeCost(route, durations) + serviceTime(route, locationIds, serviceSecondsPerVisit) +
     (splitTrips(route).length - 1) * reloadSeconds);
@@ -83,7 +66,7 @@ export function balanceRoutes(initial, durations, distances, locationIds, servic
   let totalDistance = lengths.reduce((sum, length) => sum + length, 0);
 
   for (let iteration = 0; iteration < 2000; iteration++) {
-    const info = routes.map(route => tripInfo(route, packageCounts));
+    const info = routes.map(route => tripInfo(route, deliveryUnits));
     let bestRange = range(times);
     let bestSpread = spread(times);
     let bestDistance = totalDistance;
@@ -155,7 +138,7 @@ export function balanceRoutes(initial, durations, distances, locationIds, servic
               : distances[previous][next] - distances[previous][item] - distances[item][next];
             for (let j = 0; j <= b.length; j++) {
               const targetSegment = j === b.length ? info[second].loads.length - 1 : info[second].segments[j];
-              if (info[second].loads[targetSegment] + packageCounts[item] > capacity) continue;
+              if (info[second].loads[targetSegment] + deliveryUnits[item] > capacity) continue;
               const before = j === 0 ? 0 : b[j - 1], after = j === b.length ? 0 : b[j];
               const insertedTime = durations[before][item] + durations[item][after] - durations[before][after] +
                 serviceSecondsPerVisit * (visit(before, item, locationIds) + visit(item, after, locationIds) - visit(before, after, locationIds));
@@ -169,8 +152,8 @@ export function balanceRoutes(initial, durations, distances, locationIds, servic
             const other = b[j], before = j === 0 ? 0 : b[j - 1], after = j + 1 === b.length ? 0 : b[j + 1];
             if (other === 0) continue;
             const secondSegment = info[second].segments[j];
-            if (info[first].loads[firstSegment] - packageCounts[item] + packageCounts[other] > capacity ||
-                info[second].loads[secondSegment] - packageCounts[other] + packageCounts[item] > capacity) continue;
+            if (info[first].loads[firstSegment] - deliveryUnits[item] + deliveryUnits[other] > capacity ||
+                info[second].loads[secondSegment] - deliveryUnits[other] + deliveryUnits[item] > capacity) continue;
             const firstTime = times[first] + durations[previous][other] + durations[other][next] - durations[previous][item] - durations[item][next] +
               serviceSecondsPerVisit * (visit(previous, other, locationIds) + visit(other, next, locationIds) - visit(previous, item, locationIds) - visit(item, next, locationIds));
             const secondTime = times[second] + durations[before][item] + durations[item][after] - durations[before][other] - durations[other][after] +

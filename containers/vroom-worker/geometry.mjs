@@ -75,7 +75,16 @@ export async function getRouteGeometry(version, outputDirectory, valhallaUrl, si
             method: 'POST', headers: { 'content-type': 'application/json' }, signal,
             body: JSON.stringify({
               locations: [{ lat: from.latitude, lon: from.longitude }, { lat: to.latitude, lon: to.longitude }],
-              costing: 'auto', costing_options: { auto: { shortest: true } }, units: 'kilometers'
+              costing: 'auto',
+              costing_options: {
+                auto: {
+                  shortest: true,
+                  ignore_access: false,
+                  ignore_restrictions: false,
+                  ignore_oneways: false
+                }
+              },
+              units: 'kilometers'
             })
           });
           if (!response.ok) throw new Error('Valhalla kon een route niet berekenen.');

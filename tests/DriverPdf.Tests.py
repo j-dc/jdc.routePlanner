@@ -34,13 +34,14 @@ def snapshot():
         "deliveries": [
             {"csvRecordNumber": number, "name": f"Test {number} Élodie", "street": "Teststraat",
              "houseNumber": "1", "postcode": "1000", "municipality": "Test",
-             "packageCount": number, "bellen": "Ja", "remarkUpper": "A" * 2500 + " EIND",
-             "remarkLower": "Tweede noot"}
+             "products": [{"product": f"Product {number}", "quantity": number},
+                          {"product": "Fruit", "quantity": 5 - number},
+                          {"product": "", "quantity": 0}, {"product": "", "quantity": 0}]}
             for number in (2, 3)
         ],
         "routes": [{"driver": 1, "distanceMeters": 12345, "totalDurationSeconds": 3601, "trips": [
-            {"stops": [{"csvRecordNumber": 2, "matrixIndex": 1, "packageCount": 2},
-                       {"csvRecordNumber": 3, "matrixIndex": 2, "packageCount": 3}]}]}],
+            {"stops": [{"csvRecordNumber": 2, "matrixIndex": 1, "deliveryCount": 1},
+                       {"csvRecordNumber": 3, "matrixIndex": 2, "deliveryCount": 1}]}]}],
     }
 
 
@@ -125,25 +126,23 @@ class DriverPdfTests(unittest.TestCase):
                              for stream in streams)
         self.assertLess(content.index(b"Test 2"), content.index(b"Test 3"))
         for expected in (b"Chauffeur 1", b"Teststraat 1", b"Google maps", b"Apple maps",
-                         b"Totaal aantal pakketten: 5", b"Aantal adressen: 2",
+                         b"Totaal aantal producten: 10", b"Aantal adressen: 2",
                          b"Geschatte afstand: 12,3 km", b"Geschatte tijd: 61 minuten",
-                         b"2 Pakketten", b"3 Pakketten",
-                         b"Bellen", b"Opmerking:"):
+                         b"Product 2:", b"Product 3:", b"Fruit:"):
             self.assertIn(expected, content)
-        self.assertLess(content.index(b"Chauffeur 1"), content.index(b"Totaal aantal pakketten: 5"))
-        self.assertLess(content.index(b"Totaal aantal pakketten: 5"), content.index(b"Aantal adressen: 2"))
+        self.assertLess(content.index(b"Chauffeur 1"), content.index(b"Totaal aantal producten: 10"))
+        self.assertLess(content.index(b"Totaal aantal producten: 10"), content.index(b"Aantal adressen: 2"))
         self.assertLess(content.index(b"Geschatte tijd: 61 minuten"), content.index(b"/FormXob."))
         self.assertLess(content.index(b"/FormXob."), content.index(b"Google Maps route deel"))
         self.assertIn(b"OpenStreetMap contributors", content)
         self.assertIn(b"https://www.openstreetmap.org/copyright", pdf)
-        self.assertEqual(content.count(b"EIND"), 2)
-        self.assertNotIn(b"Tweede noot", content)
-        self.assertNotIn(b"(opmerking:)", content)
+        self.assertNotIn(b"Bellen", content)
+        self.assertNotIn(b"Opmerking", content)
 
     def test_delivery_columns_are_side_by_side(self):
         data = snapshot()
         for delivery in data["deliveries"]:
-            delivery["remarkUpper"] = "Korte notitie"
+            delivery["products"][0]["product"] = "Korte notitie"
         output = self.root / "output"
         output.mkdir()
         renderer.render(data, output, maps_for(data))
@@ -161,13 +160,10 @@ class DriverPdfTests(unittest.TestCase):
 
         stop_x, stop_y = position(b"Stop 1")
         name_x, _ = position(b"Test 2")
-        packages_x, packages_y = position(b"2 Pakketten")
-        bellen_x, _ = position(b"Bellen:")
-        remark_x, _ = position(b"Opmerking:")
+        product_x, product_y = position(b"Korte notitie:")
         self.assertEqual(stop_x, name_x)
-        self.assertGreater(packages_x - stop_x, 200)
-        self.assertLess(abs(packages_y - stop_y), 15)
-        self.assertEqual((packages_x, packages_x), (bellen_x, remark_x))
+        self.assertGreater(product_x - stop_x, 200)
+        self.assertLess(abs(product_y - stop_y), 15)
 
     def test_route_links_cover_all_trips_in_order_with_mobile_waypoint_limit(self):
         data = snapshot()
@@ -179,9 +175,11 @@ class DriverPdfTests(unittest.TestCase):
                                       "latitude": 50 + number / 1000, "longitude": 4.0})
             data["deliveries"].append({"csvRecordNumber": number + 1, "name": f"Test {number}",
                                        "street": "Teststraat", "houseNumber": "1", "postcode": "1000",
-                                       "municipality": "Test", "packageCount": 1, "bellen": "",
-                                       "remarkUpper": ""})
-            stops.append({"csvRecordNumber": number + 1, "matrixIndex": number, "packageCount": 1})
+                                       "municipality": "Test", "products": [
+                                           {"product": "Brood", "quantity": 1},
+                                           {"product": "", "quantity": 0}, {"product": "", "quantity": 0},
+                                           {"product": "", "quantity": 0}]})
+            stops.append({"csvRecordNumber": number + 1, "matrixIndex": number, "deliveryCount": 1})
         data["routes"][0]["trips"] = [{"stops": stops[:4]}, {"stops": stops[4:]}]
         _, points = renderer.validate(data)
         links = renderer._route_navigation_links(data["routes"][0], points)
@@ -241,9 +239,9 @@ class DriverPdfTests(unittest.TestCase):
         for number in range(1, 121):
             data["locations"].append({"csvRecordNumber": number + 1,
                                       "latitude": 50 + number / 100000, "longitude": 4.123456})
-            data["deliveries"].append(dict(delivery, csvRecordNumber=number + 1, remarkUpper=""))
+            data["deliveries"].append(dict(delivery, csvRecordNumber=number + 1))
             stops.append({"csvRecordNumber": number + 1, "matrixIndex": number,
-                          "packageCount": delivery["packageCount"]})
+                          "deliveryCount": 1})
         data["routes"][0]["trips"] = [{"stops": stops}]
         _, points = renderer.validate(data)
         full_url = renderer._google_maps_url(renderer._route_itinerary(data["routes"][0], points))
@@ -282,7 +280,7 @@ class DriverPdfTests(unittest.TestCase):
             delivery = dict(data["deliveries"][0], csvRecordNumber=number)
             data["deliveries"].append(delivery)
             data["routes"][0]["trips"][0]["stops"].append(
-                {"csvRecordNumber": number, "matrixIndex": number - 1, "packageCount": delivery["packageCount"]})
+                {"csvRecordNumber": number, "matrixIndex": number - 1, "deliveryCount": 1})
         _, points = renderer.validate(data)
         links = renderer._route_navigation_links(data["routes"][0], points)
         self.assertEqual(len(links), 2)
@@ -293,8 +291,6 @@ class DriverPdfTests(unittest.TestCase):
 
     def test_horizontal_line_between_deliveries_in_different_trips(self):
         data = snapshot()
-        for delivery in data["deliveries"]:
-            delivery["remarkUpper"] = "Bovenste veld"
         second_stop = data["routes"][0]["trips"][0]["stops"].pop()
         data["routes"][0]["trips"].append({"stops": [second_stop]})
         output = self.root / "output"
@@ -324,7 +320,7 @@ class DriverPdfTests(unittest.TestCase):
         bad["locations"][1]["latitude"] = float("nan")
         cases.append(bad)
         bad = snapshot()
-        bad["deliveries"][0]["packageCount"] = 99
+        bad["deliveries"][0]["products"][0]["quantity"] = -1
         cases.append(bad)
         for bad in cases:
             with self.subTest(bad=bad), self.assertRaises(renderer.InvalidSnapshot):

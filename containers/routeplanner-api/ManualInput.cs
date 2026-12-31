@@ -11,8 +11,8 @@ public sealed record ManualAddress
     public string? HouseNumber { get; init; }
     public string? Postcode { get; init; }
     public string? Municipality { get; init; }
-    public int PackageCount { get; init; }
-    public string? Comment { get; init; }
+    public string? Product { get; init; }
+    public int Quantity { get; init; }
     /// <summary>The geocoder result chosen during entry; omit to leave the choice to the address check.</summary>
     public StartLocation? Location { get; init; }
 }
@@ -43,7 +43,7 @@ public static class ManualInput
     {
         if (addresses is null || addresses.Count is 0 or > MaxAddresses)
             throw new InvalidDataException($"Geef 1 tot {MaxAddresses} adressen op.");
-        var csv = new StringBuilder("rit;naam;straat;nr.;postcode;gemeente;aantal;bellen;Opmerking;opmerking;klas\r\n");
+        var csv = new StringBuilder("naam;straat;huisnummer;postcode;plaats;product1;aantal1;product2;aantal2;product3;aantal3;product4;aantal4\r\n");
         var selections = new Dictionary<int, GeocodingCandidate>();
         for (var index = 0; index < addresses.Count; index++)
         {
@@ -58,14 +58,15 @@ public static class ManualInput
                     throw new InvalidDataException($"Adres {number} bevat een ongeldig of te lang veld.");
                 return text;
             }
-            if (address.PackageCount < 1)
-                throw new InvalidDataException($"Adres {number} heeft geen geldig positief aantal pakketten.");
+            if (address.Quantity < 1)
+                throw new InvalidDataException($"Adres {number} heeft geen geldig positief productaantal.");
+            var product = Field(address.Product, true);
             string[] fields =
             [
-                "", Field(address.Name, false), Field(address.Street, true), Field(address.HouseNumber, true),
-                Field(address.Postcode, true), Field(address.Municipality, true),
-                address.PackageCount.ToString(System.Globalization.CultureInfo.InvariantCulture), "",
-                Field(address.Comment, false), "", ""
+                Field(address.Name, false), Field(address.Street, true), Field(address.HouseNumber, true),
+                Field(address.Postcode, true), Field(address.Municipality, true), product,
+                address.Quantity.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "", "0", "", "0", "", "0"
             ];
             csv.AppendJoin(';', fields.Select(field => $"\"{field.Replace("\"", "\"\"")}\"")).Append("\r\n");
             if (address.Location is { } location)

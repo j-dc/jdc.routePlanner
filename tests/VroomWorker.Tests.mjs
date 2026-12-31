@@ -6,17 +6,9 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { balanceRoutes, completeRoutes, createOldGroups, routeCost, serviceTime, splitTrips } from '/app/balance.mjs';
+import { balanceRoutes, completeRoutes, routeCost, serviceTime, splitTrips } from '/app/balance.mjs';
 
 const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
-
-test('old routes keep each RIT together and report missing RIT', () => {
-  const locations = [null, 5, 2, 4, 3, 6].map(csvRecordNumber => ({ csvRecordNumber }));
-  assert.equal(createOldGroups(['', '', '', '', ''], locations), null);
-  const result = createOldGroups(['A', 'A', 'B', 'A', ''], locations);
-  assert.deepEqual([...result.groups], [['A', [2, 4, 1]], ['B', [3]]]);
-  assert.deepEqual(result.unassignedRecords, [6]);
-});
 
 test('balancing preserves deliveries and improves driving-time spread', () => {
   const weights = [0, 100, 100, 100, 100, 100];
@@ -184,14 +176,14 @@ test('VROOM worker calculates complete round trips and rejects stale or unbalanc
     }
     throw new Error(`Route status did not become ${expected}`);
   }
-  async function start(matrix, requestedDrivers = 2, requestedService = serviceSeconds, counts = null, labels = null) {
+  async function start(matrix, requestedDrivers = 2, requestedService = serviceSeconds, deliveryCounts = null) {
     const data = JSON.stringify(matrix);
     await writeFile(join(directory, 'legacy', 'matrix.json'), data);
     return fetch(`${base}/start`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ version: 'legacy', driverCount: requestedDrivers, serviceSeconds: requestedService,
-        capacity, reloadSeconds, maxDifferenceMinutes, packageCounts: counts ?? matrix.metadata.locations.slice(1).map(() => 1),
-        routeLabels: labels ?? matrix.metadata.locations.slice(1).map(() => ''),
+        capacity, reloadSeconds, maxDifferenceMinutes,
+        deliveryCounts: deliveryCounts ?? matrix.metadata.locations.slice(1).map(() => 1),
         inputSha256: 'A'.repeat(64),
         matrixSha256: createHash('sha256').update(data).digest('hex').toUpperCase() })
     });
@@ -237,7 +229,7 @@ test('VROOM worker calculates complete round trips and rejects stale or unbalanc
     }
     assert.equal(output.metadata.serviceTimeModel, 'per-location-visit-v1');
     assert.equal(output.metadata.serviceSecondsPerVisit, 90);
-    assert.equal(output.metadata.optimization, 'vroom-capacity-multitrip-v1');
+    assert.equal(output.metadata.optimization, 'vroom-capacity-multitrip-v2');
     assert.equal(output.metadata.actualDifferenceSeconds,
       Math.max(...output.routes.map(route => route.totalDurationSeconds)) - Math.min(...output.routes.map(route => route.totalDurationSeconds)));
     assert.equal(output.metadata.maxAllowedDifferenceSeconds, 1800);
@@ -273,35 +265,19 @@ test('VROOM worker calculates complete round trips and rejects stale or unbalanc
     assert.match((await until('failed')).message, /ongeldige reistijd of levertijd/);
     driverCount = 2;
     serviceSeconds = 60;
-    capacity = 3;
-    assert.equal((await start(matrix, 2, 60, [2, 2, 2, 2, 2, 2], ['A', 'A', 'B', 'A', '', 'B'])).status, 202);
+    capacity = 2;
+    assert.equal((await start(matrix, 2, 60, [1, 1, 1, 1, 1, 1])).status, 202);
     await until('completed');
     const multi = JSON.parse(await readFile(join(directory, 'legacy', 'routes.json'), 'utf8'));
     assert.equal(multi.routes.reduce((sum, route) => sum + route.stops.length, 0), 6);
     assert.ok(multi.routes.some(route => route.trips.length > 1));
     for (const route of multi.routes) {
-      assert.ok(route.trips.every(trip => trip.packageCount <= 3 && trip.packageCount === 2));
+      assert.ok(route.trips.every(trip => trip.deliveryCount <= 2));
       assert.equal(route.reloadDurationSeconds, (route.trips.length - 1) * 10);
       assert.equal(route.durationSeconds, route.trips.reduce((sum, trip) => sum + trip.durationSeconds, 0));
       assert.equal(route.totalDurationSeconds, route.durationSeconds + route.serviceDurationSeconds + route.reloadDurationSeconds);
       assert.ok(route.trips.every(trip => trip.stops[0].serviceSeconds === 60));
     }
-    const old = multi.oldRoutePlan;
-    assert.deepEqual(old.unassignedRecords, [6]);
-    assert.deepEqual(old.routes.map(route => route.driver), ['A', 'B']);
-    assert.deepEqual(old.routes.map(route => route.stops.map(stop => stop.csvRecordNumber).sort((a, b) => a - b)),
-      [[2, 3, 5], [4, 7]]);
-    for (const route of old.routes) {
-      assert.ok(route.trips.every(trip => trip.packageCount === 2));
-      const indices = route.trips.flatMap((trip, index) =>
-        [...(index ? [0] : []), ...trip.stops.map(stop => stop.matrixIndex)]);
-      assert.equal(route.durationSeconds, routeCost(indices, distances));
-      assert.equal(route.distanceMeters, routeCost(indices, distances));
-      assert.equal(route.serviceDurationSeconds, serviceTime(indices, [0, 1, 1, 3, 4, 5, 6], 60));
-      assert.equal(route.reloadDurationSeconds, (route.trips.length - 1) * 10);
-      assert.equal(route.totalDurationSeconds, route.durationSeconds + route.serviceDurationSeconds + route.reloadDurationSeconds);
-    }
-    assert.equal(old.totalDistanceMeters, old.routes.reduce((sum, route) => sum + route.distanceMeters, 0));
     driverCount = 1;
     capacity = 60;
     const reorderCosts = [[0, 1, 100, 100], [100, 0, 100, 1],
@@ -309,11 +285,7 @@ test('VROOM worker calculates complete round trips and rejects stale or unbalanc
     const reorder = { metadata: { locations: locations.slice(0, 4).map((location, index) =>
       ({ ...location, latitude: 50 + index / 100 })) },
     matrices: { car: { durations: reorderCosts, distances: reorderCosts, costs: reorderCosts } } };
-    assert.equal((await start(reorder, 1, 60, [1, 1, 1], ['X', 'X', 'X'])).status, 202);
-    await until('completed');
-    const reordered = JSON.parse(await readFile(join(directory, 'legacy', 'routes.json'), 'utf8')).oldRoutePlan.routes[0];
-    assert.deepEqual(reordered.stops.map(stop => stop.csvRecordNumber), [2, 4, 3]);
-    assert.equal(reordered.distanceMeters, 4);
+    assert.equal((await start(reorder, 1, 60, [2, 1, 1])).status, 400);
     driverCount = 2;
     capacity = 3;
     block = true;
@@ -368,14 +340,14 @@ test('VROOM worker calculates complete round trips and rejects stale or unbalanc
     const manyCosts = manyLocations.map((_, i) => manyLocations.map((_, j) => Math.abs(i - j) * 10));
     const many = { metadata: { locations: manyLocations },
       matrices: { car: { durations: manyCosts, distances: manyCosts, costs: manyCosts } } };
-    assert.equal((await start(many, 10, 60, Array(400).fill(2))).status, 202);
+    assert.equal((await start(many, 10, 60, Array(400).fill(1))).status, 202);
     await until('completed');
     const largeResult = JSON.parse(await readFile(join(directory, 'legacy', 'routes.json'), 'utf8'));
     assert.equal(largeResult.routes.length, 10);
     assert.equal(new Set(largeResult.routes.flatMap(route => route.stops.map(stop => stop.csvRecordNumber))).size, 400);
     assert.ok(largeResult.routes.every(route => route.stops.length > 0));
-    assert.ok(largeResult.routes.flatMap(route => route.trips).length >= 27);
-    assert.ok(largeResult.routes.every(route => route.trips.every(trip => trip.packageCount <= 30)));
+    assert.ok(largeResult.routes.flatMap(route => route.trips).length >= Math.ceil(400 / 30));
+    assert.ok(largeResult.routes.every(route => route.trips.every(trip => trip.deliveryCount <= 30)));
     assert.ok(largeResult.metadata.actualDifferenceSeconds <= 1800);
     await writeFile(join(directory, 'legacy', 'routes-status.json'), JSON.stringify({ state: 'running' }));
     assert.match((await status()).message, /onderbroken/);

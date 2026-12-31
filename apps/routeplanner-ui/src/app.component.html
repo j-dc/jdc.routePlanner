@@ -9,7 +9,7 @@
     </div>
     <div class="run-state" *ngIf="document as review">
       <span class="state-dot" [class.complete]="review.readyForNextStep"></span>
-      <span>{{ review.readyForNextStep ? 'Review afgerond' : review.pendingCount + review.unresolvedCount + ' te beoordelen' }}</span>
+      <span>{{ review.readyForNextStep ? 'Adrescontrole afgerond' : review.pendingCount + review.unresolvedCount + ' te beoordelen' }}</span>
     </div>
   </header>
 
@@ -62,37 +62,11 @@
   </section>
 
   <ng-container *ngIf="!managingPlans">
-  <nav class="wizard-progress" aria-label="Planningsstappen">
-    <ol>
-      <li class="wizard-step" [class.active-step]="step === 'input'">
-        <button type="button" class="step-button" (click)="showStep('input')" [attr.aria-current]="step === 'input' ? 'step' : null">
-          <span class="step-number">1</span>
-          <span class="step-copy"><strong>Invoer</strong><small>CSV selecteren</small></span>
-        </button>
-      </li>
-      <li class="wizard-step" [class.active-step]="step === 'review'">
-        <button type="button" class="step-button" (click)="showStep('review')" [disabled]="selectedVersion === 'new'" [attr.aria-current]="step === 'review' ? 'step' : null">
-          <span class="step-number">2</span>
-          <span class="step-copy"><strong>Geocoding</strong><small>Locaties beoordelen</small></span>
-        </button>
-      </li>
-      <li class="wizard-step" [class.active-step]="step === 'routes'">
-        <button type="button" class="step-button" (click)="showStep('routes')" [disabled]="!document?.readyForNextStep || loading || saving || searching" [attr.aria-current]="step === 'routes' ? 'step' : null">
-          <span class="step-number">3</span>
-          <span class="step-copy"><strong>Routeplanning</strong><small>Leverlocaties</small></span>
-        </button>
-      </li>
-    </ol>
-  </nav>
-
   <section class="input-layout" *ngIf="step === 'input' && selectedVersion === 'new'" aria-labelledby="input-title">
     <div class="input-heading">
-      <div><p class="eyebrow">Stap 1</p><h2 id="input-title">Leveringen invoeren</h2></div>
+      <div><p class="eyebrow">Nieuwe routeplanning</p><h2 id="input-title">Leveringen invoeren</h2></div>
       <span *ngIf="csvRows.length">{{ csvRows.length }} leveringen</span>
     </div>
-    <p class="input-progress" aria-live="polite">
-      {{ inputPhase === 'name' ? '1 van 4 · Versienaam' : inputPhase === 'file' ? (inputMethod === 'manual' ? '2 van 2 · Adressen ingeven' : '2 van 4 · Bestand') : inputPhase === 'address' ? '3 van 4 · Adreskolommen' : '4 van 4 · Extra kolommen' }}
-    </p>
     <div class="file-field" *ngIf="inputPhase === 'name'">
       <label for="version-name">Naam van de routeplanning</label>
       <input id="version-name" type="text" [(ngModel)]="versionName" maxlength="64" [disabled]="uploading" aria-describedby="version-name-help">
@@ -123,32 +97,34 @@
       <p class="mapping-note">Kies vier verschillende kolommen voor het adres.</p>
     </ng-container>
     <ng-container *ngIf="inputPhase === 'extras'">
-      <div class="input-section-heading"><h3>Extra kolommen</h3><span>{{ csvName }}</span></div>
+      <div class="input-section-heading"><h3>Naam en producten</h3><span>{{ csvName }}</span></div>
       <div class="column-mapping">
-        <label for="package-count-column">Kolom met aantal pakketten
-          <select id="package-count-column" [ngModel]="packageCountColumn" (ngModelChange)="setPackageCountColumn($event)" [disabled]="uploading">
+        <label for="name-column">Naam
+          <select id="name-column" [(ngModel)]="nameColumn" [disabled]="uploading">
             <option value="">Geen kolom</option>
             <option *ngFor="let header of csvHeaders; let index = index" [value]="index">{{ header || 'Naamloze kolom' }} ({{ index + 1 }})</option>
           </select>
         </label>
-        <label for="extra-column-Opmerking">Opmerking
-          <select id="extra-column-Opmerking" [(ngModel)]="commentColumn" [disabled]="uploading">
-            <option value="">Geen kolom</option>
-            <option *ngFor="let header of csvHeaders; let index = index" [value]="index">{{ header || 'Naamloze kolom' }} ({{ index + 1 }})</option>
-          </select>
-        </label>
+        <ng-container *ngFor="let mapping of productColumns; let index = index">
+          <label [for]="'product-name-' + index">{{ mapping.label }}
+            <select [id]="'product-name-' + index" [ngModel]="mapping.productColumn" (ngModelChange)="setProductColumn(index, 'productColumn', $event)" [disabled]="uploading">
+              <option value="">Geen kolom</option>
+              <option *ngFor="let header of csvHeaders; let columnIndex = index" [value]="columnIndex">{{ header || 'Naamloze kolom' }} ({{ columnIndex + 1 }})</option>
+            </select>
+            <small *ngIf="mapping.defaultProduct">Geen productkolom: gebruikt "{{ mapping.defaultProduct }}"</small>
+          </label>
+          <label [for]="'product-quantity-' + index">Aantal {{ index + 1 }}
+            <select [id]="'product-quantity-' + index" [ngModel]="mapping.quantityColumn" (ngModelChange)="setProductColumn(index, 'quantityColumn', $event)" [disabled]="uploading">
+              <option value="">Geen kolom</option>
+              <option *ngFor="let header of csvHeaders; let columnIndex = index" [value]="columnIndex">{{ header || 'Naamloze kolom' }} ({{ columnIndex + 1 }})</option>
+            </select>
+          </label>
+        </ng-container>
       </div>
-      <p class="mapping-note">Herkende kolommen zijn vooraf geselecteerd. De overige herkende CSV-kolommen blijven behouden.</p>
-      <label class="package-count-default">
-        <input type="checkbox" [(ngModel)]="defaultInvalidPackageCounts" [disabled]="uploading">
-        Ontbrekende of ongeldige aantallen vervangen door 1
-      </label>
-      <div class="notice error-notice" *ngIf="invalidPackageCountRecords.length && !defaultInvalidPackageCounts" role="alert">
-        CSV-record {{ invalidPackageCountRecords[0] }} heeft geen geldig positief aantal pakketten.
-        {{ invalidPackageCountRecords.length }} levering(en) hebben een ontbrekend of ongeldig aantal.
-      </div>
-      <div class="notice success-notice" *ngIf="invalidPackageCountRecords.length && defaultInvalidPackageCounts" role="status">
-        Voor {{ invalidPackageCountRecords.length }} levering(en) wordt het aantal op 1 gezet. Geldige aantallen blijven behouden.
+      <p class="mapping-note">Een levering heeft minstens één productaantal nodig. Productnamen zijn verplicht bij een positief aantal; lege aantallen gelden als 0.</p>
+      <div class="notice error-notice" *ngIf="invalidProductRecords.length" role="alert">
+        CSV-record {{ invalidProductRecords[0] }} heeft ongeldige productgegevens.
+        {{ invalidProductRecords.length }} levering(en) hebben minstens één controle nodig.
       </div>
     </ng-container>
     <div class="notice error-notice" *ngIf="inputError" role="alert">{{ inputError }}</div>
@@ -159,7 +135,7 @@
       <button class="accept-button" type="button" *ngIf="inputPhase === 'file' && inputMethod === 'manual'" (click)="saveManual()"
         [disabled]="!canSaveManual">{{ uploading ? 'Opslaan…' : 'Invoer opslaan' }}</button>
       <button class="accept-button" type="button" *ngIf="inputPhase === 'extras'" (click)="uploadCsv()"
-        [disabled]="!!versionNameError || !mappingValid || uploading || (invalidPackageCountRecords.length > 0 && !defaultInvalidPackageCounts)">{{ uploading ? 'Opslaan…' : 'Invoer opslaan' }}</button>
+        [disabled]="!!versionNameError || !mappingValid || uploading || invalidProductRecords.length > 0">{{ uploading ? 'Opslaan…' : 'Invoer opslaan' }}</button>
     </div>
     <ng-container *ngIf="csvHeaders.length && (inputPhase === 'address' || inputPhase === 'extras')">
       <div class="input-section-heading preview-heading"><h3>Voorbeeld</h3><span>Eerste {{ csvRows.length < 10 ? csvRows.length : 10 }} leveringen</span></div>
@@ -173,12 +149,106 @@
   </section>
 
   <section class="input-layout" *ngIf="step === 'input' && selectedVersion !== 'new'" aria-labelledby="saved-input-title">
-    <div class="input-heading"><div><p class="eyebrow">Stap 1</p><h2 id="saved-input-title">Invoer opgeslagen</h2></div></div>
+    <div class="input-heading"><div><p class="eyebrow">Routeplanning</p><h2 id="saved-input-title">Invoer opgeslagen</h2></div></div>
     <p class="version-summary">{{ versionLabel(selectedVersion) }}</p>
-    <button class="accept-button next-step-button" type="button" (click)="showStep('review')">Naar geocoding</button>
+    <button class="accept-button next-step-button" type="button" (click)="showStep('review')">Naar Adrescontrole</button>
   </section>
 
   <ng-container *ngIf="step === 'review'">
+  <section class="address-management" aria-labelledby="address-management-title">
+    <div class="input-heading">
+      <div><p class="eyebrow">Routeplanning</p><h2 id="address-management-title">Adrescontrole</h2></div>
+      <span>{{ deliveries.length }} leveringen</span>
+    </div>
+    <p>Voeg leveringen toe, pas alle velden aan of importeer meerdere CSV-bestanden. Na het opslaan wordt de adrescontrole opnieuw uitgevoerd.</p>
+    <div class="delivery-actions">
+      <button class="back-button next-step-button" type="button" (click)="addDelivery()" [disabled]="deliveriesLoading || deliveriesSaving">Voeg adres toe</button>
+      <button class="back-button next-step-button" type="button" (click)="csvImportOpen = !csvImportOpen" [disabled]="deliveriesLoading || deliveriesSaving">Importeer CSV</button>
+      <button class="accept-button next-step-button" type="button" (click)="saveDeliveries()" [disabled]="!deliveriesChanged || deliveriesSaving || deliveriesLoading || deliveries.length === 0">
+        {{ deliveriesSaving ? 'Opslaan…' : 'Bewaar wijzigingen en controleer adressen' }}
+      </button>
+    </div>
+    <div class="notice error-notice" *ngIf="deliveriesError" role="alert">{{ deliveriesError }}</div>
+    <button class="back-button next-step-button" *ngIf="deliveriesStale" type="button" (click)="reloadDeliveries()">Herlaad invoer en verwerp lokale wijzigingen</button>
+    <div class="loading-state" *ngIf="deliveriesLoading">Leveringen laden…</div>
+    <section class="input-layout csv-import-panel" *ngIf="csvImportOpen" aria-labelledby="csv-import-title">
+      <div class="input-heading">
+        <h3 id="csv-import-title">CSV toevoegen aan deze planning</h3>
+        <button class="back-button next-step-button" type="button" (click)="csvImportOpen = false">Sluiten</button>
+      </div>
+      <div class="file-field">
+        <label for="planning-csv-file">CSV-bestand</label>
+        <input id="planning-csv-file" type="file" accept=".csv,text/csv" (change)="selectCsv($event)" [disabled]="uploading">
+        <p>UTF-8 en een kopregel. Elke CSV wordt apart toegewezen voordat de leveringen worden toegevoegd.</p>
+        <p *ngIf="csvName">Geselecteerd: {{ csvName }}</p>
+      </div>
+      <ng-container *ngIf="csvHeaders.length">
+        <div class="input-section-heading"><h3>Adreskolommen</h3><span>{{ csvName }}</span></div>
+        <div class="column-mapping">
+          <label *ngFor="let column of addressColumns">{{ column.label }}
+            <select [(ngModel)]="columns[column.key]">
+              <option value="">Kies een kolom</option>
+              <option *ngFor="let header of csvHeaders; let index = index" [value]="index">{{ header || 'Naamloze kolom' }} ({{ index + 1 }})</option>
+            </select>
+          </label>
+        </div>
+        <div class="input-section-heading"><h3>Overige velden</h3></div>
+        <div class="column-mapping">
+          <label for="import-name">Naam
+            <select id="import-name" [(ngModel)]="nameColumn"><option value="">Geen kolom</option><option *ngFor="let header of csvHeaders; let index = index" [value]="index">{{ header || 'Naamloze kolom' }} ({{ index + 1 }})</option></select>
+          </label>
+          <ng-container *ngFor="let mapping of productColumns; let index = index">
+            <label [for]="'import-product-name-' + index">{{ mapping.label }}
+              <select [id]="'import-product-name-' + index" [ngModel]="mapping.productColumn" (ngModelChange)="setProductColumn(index, 'productColumn', $event)">
+                <option value="">Geen kolom</option><option *ngFor="let header of csvHeaders; let columnIndex = index" [value]="columnIndex">{{ header || 'Naamloze kolom' }} ({{ columnIndex + 1 }})</option>
+              </select>
+              <small *ngIf="mapping.defaultProduct">Geen productkolom: gebruikt "{{ mapping.defaultProduct }}"</small>
+            </label>
+            <label [for]="'import-product-quantity-' + index">Aantal {{ index + 1 }}
+              <select [id]="'import-product-quantity-' + index" [ngModel]="mapping.quantityColumn" (ngModelChange)="setProductColumn(index, 'quantityColumn', $event)">
+                <option value="">Geen kolom</option><option *ngFor="let header of csvHeaders; let columnIndex = index" [value]="columnIndex">{{ header || 'Naamloze kolom' }} ({{ columnIndex + 1 }})</option>
+              </select>
+            </label>
+          </ng-container>
+        </div>
+        <p class="mapping-note">Een levering moet minstens één product bevatten. Een oud veld "aantal" wordt als product "Pakket" geïmporteerd.</p>
+        <div class="notice error-notice" *ngIf="invalidProductRecords.length" role="alert">
+          CSV-record {{ invalidProductRecords[0] }} heeft ongeldige productgegevens.
+          {{ invalidProductRecords.length }} levering(en) hebben minstens één controle nodig.
+        </div>
+        <div class="notice error-notice" *ngIf="inputError" role="alert">{{ inputError }}</div>
+        <div class="input-actions">
+          <button class="accept-button" type="button" (click)="importCsvIntoPlanning()" [disabled]="!mappingValid || uploading || invalidProductRecords.length > 0">Voeg {{ csvRows.length }} leveringen toe</button>
+        </div>
+      </ng-container>
+    </section>
+    <div class="delivery-table-scroll" *ngIf="!deliveriesLoading && deliveries.length">
+      <table class="delivery-table">
+        <thead><tr><th>Acties</th><th>naam</th><th>straat</th><th>huisnummer</th><th>postcode</th><th>plaats</th><th>product1</th><th>aantal1</th><th>product2</th><th>aantal2</th><th>product3</th><th>aantal3</th><th>product4</th><th>aantal4</th></tr></thead>
+        <tbody>
+          <tr *ngFor="let delivery of deliveries; let index = index">
+            <td><button class="unresolved-button" type="button" (click)="removeDelivery(index)" [disabled]="deliveriesSaving" [attr.aria-label]="'Verwijder levering ' + (index + 1)">Verwijder</button></td>
+            <td><input aria-label="Naam" [(ngModel)]="delivery.name" (ngModelChange)="deliveriesChanged = true"></td>
+            <td><input aria-label="Straat" [(ngModel)]="delivery.street" (ngModelChange)="deliveriesChanged = true"></td>
+            <td><input aria-label="Huisnummer" [(ngModel)]="delivery.houseNumber" (ngModelChange)="deliveriesChanged = true"></td>
+            <td><input aria-label="Postcode" [(ngModel)]="delivery.postcode" (ngModelChange)="deliveriesChanged = true"></td>
+            <td><input aria-label="Plaats" [(ngModel)]="delivery.municipality" (ngModelChange)="deliveriesChanged = true"></td>
+            <td><input aria-label="Product 1" [(ngModel)]="delivery.product1" (ngModelChange)="deliveriesChanged = true"></td>
+            <td><input aria-label="Aantal 1" type="number" min="0" step="1" [(ngModel)]="delivery.quantity1" (ngModelChange)="deliveriesChanged = true"></td>
+            <td><input aria-label="Product 2" [(ngModel)]="delivery.product2" (ngModelChange)="deliveriesChanged = true"></td>
+            <td><input aria-label="Aantal 2" type="number" min="0" step="1" [(ngModel)]="delivery.quantity2" (ngModelChange)="deliveriesChanged = true"></td>
+            <td><input aria-label="Product 3" [(ngModel)]="delivery.product3" (ngModelChange)="deliveriesChanged = true"></td>
+            <td><input aria-label="Aantal 3" type="number" min="0" step="1" [(ngModel)]="delivery.quantity3" (ngModelChange)="deliveriesChanged = true"></td>
+            <td><input aria-label="Product 4" [(ngModel)]="delivery.product4" (ngModelChange)="deliveriesChanged = true"></td>
+            <td><input aria-label="Aantal 4" type="number" min="0" step="1" [(ngModel)]="delivery.quantity4" (ngModelChange)="deliveriesChanged = true"></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p *ngIf="!deliveriesLoading && !deliveries.length">Geen leveringen. Voeg een adres toe of importeer een CSV-bestand.</p>
+    <p class="mapping-note" *ngIf="deliveriesChanged">Niet-opgeslagen wijzigingen. De adrescontrole start opnieuw na het opslaan.</p>
+  </section>
+
   <section class="summary" *ngIf="document as review" aria-label="Samenvatting">
     <div class="summary-item"><span class="summary-value">{{ review.totalRecords }}</span><span class="summary-label">Adressen</span></div>
     <div class="summary-item"><span class="summary-value accepted-value">{{ review.acceptedCount }}</span><span class="summary-label">Geaccepteerd</span></div>
@@ -221,7 +291,7 @@
     <aside class="record-panel" aria-label="Adressen">
       <div class="panel-heading">
         <div>
-          <p class="eyebrow">Geocodingresultaten</p>
+          <p class="eyebrow">Adrescontrole</p>
           <h2>Leveringen</h2>
         </div>
         <span class="total-count">{{ visibleRecords.length }}</span>
@@ -329,6 +399,9 @@
   </section>
   </ng-container>
 
+  <div class="route-action" *ngIf="step === 'routes'">
+    <button class="back-button next-step-button" type="button" (click)="showStep('review')">Terug naar Adrescontrole</button>
+  </div>
   <app-route-map *ngIf="step === 'routes' && routeSetupComplete" [version]="selectedVersion" [locations]="mapLocations" [missingCount]="missingMapLocations" [routeAvailable]="routeAvailable" [geometryPreparing]="geometryPreparing"></app-route-map>
   <app-version-settings *ngIf="step === 'routes'" [version]="selectedVersion" [deliveryCount]="document?.totalRecords ?? 0" (setupCompleteChange)="routeSetupComplete = $event" (routeAvailabilityChange)="routeAvailable = $event"></app-version-settings>
   </ng-container>

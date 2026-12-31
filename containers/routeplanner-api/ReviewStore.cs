@@ -6,12 +6,6 @@ namespace RoutePlanner.Api;
 
 public sealed class ReviewStore
 {
-    private static readonly string[] ExpectedHeaders =
-    [
-        "rit", "naam", "straat", "nr.", "postcode", "gemeente",
-        "aantal", "bellen", "Opmerking", "opmerking", "klas"
-    ];
-
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         PropertyNameCaseInsensitive = true,
@@ -462,11 +456,8 @@ public sealed class ReviewStore
             throw new InvalidDataException("The configured delivery CSV is empty.");
         }
 
-        var headers = parser.ReadFields();
-        if (headers is null || !headers.SequenceEqual(ExpectedHeaders, StringComparer.Ordinal))
-        {
-            throw new InvalidDataException("The configured delivery CSV does not match the required schema.");
-        }
+        var headers = parser.ReadFields() ?? throw new InvalidDataException("The configured delivery CSV is empty.");
+        var addressColumns = InputCsvStore.GetAddressColumnIndexes(headers);
 
         var rows = new Dictionary<int, CsvAddress>();
         var recordNumber = 1;
@@ -479,10 +470,10 @@ public sealed class ReviewStore
             rows[recordNumber] = new CsvAddress(
                 new ReviewAddress
                 {
-                    Street = fields.Length > 2 ? fields[2].Trim() : string.Empty,
-                    HouseNumber = fields.Length > 3 ? fields[3].Trim() : string.Empty,
-                    Postcode = fields.Length > 4 ? fields[4].Trim() : string.Empty,
-                    Municipality = fields.Length > 5 ? fields[5].Trim() : string.Empty
+                    Street = fields.Length > addressColumns.Street ? fields[addressColumns.Street].Trim() : string.Empty,
+                    HouseNumber = fields.Length > addressColumns.HouseNumber ? fields[addressColumns.HouseNumber].Trim() : string.Empty,
+                    Postcode = fields.Length > addressColumns.Postcode ? fields[addressColumns.Postcode].Trim() : string.Empty,
+                    Municipality = fields.Length > addressColumns.Municipality ? fields[addressColumns.Municipality].Trim() : string.Empty
                 });
         }
 

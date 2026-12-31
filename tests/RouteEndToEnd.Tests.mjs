@@ -31,9 +31,9 @@ test('API and VROOM worker produce complete routes from an actual saved matrix',
       await wait(100);
     }
     const api = 'http://127.0.0.1:8080/api/versions';
-    const header = 'rit;naam;straat;nr.;postcode;gemeente;aantal;bellen;Opmerking;opmerking;klas';
-    const csv = `${header}\n${Array.from({ length: 6 }, (_, index) =>
-      `1;Test;Teststraat;${index + 1};8500;Teststad;2;;;;`).join('\n')}`;
+    const header = 'naam;straat;huisnummer;postcode;plaats;product1;aantal1;product2;aantal2;product3;aantal3;product4;aantal4';
+    const csv = `${header}\r\n${Array.from({ length: 6 }, (_, index) =>
+      `Test;Teststraat;${index + 1};8500;Teststad;Product;7;;0;;0;;0`).join('\r\n')}\r\n`;
     const upload = await fetch(`${api}?name=School%20feest`, { method: 'POST', headers: { 'content-type': 'text/csv' }, body: csv });
     assert.equal(upload.status, 201);
     const { id: version } = await upload.json();
@@ -54,7 +54,7 @@ test('API and VROOM worker produce complete routes from an actual saved matrix',
     assert.equal((await put('start-location', { label: 'Test', latitude: 50, longitude: 3 })).status, 200);
     assert.equal((await put('settings/nmbDrivers', { value: '2' })).status, 200);
     assert.equal((await put('settings/serviceSeconds', { value: '90' })).status, 200);
-    assert.equal((await put('settings/Capacity', { value: '3' })).status, 200);
+    assert.equal((await put('settings/Capacity', { value: '2' })).status, 200);
     assert.equal((await put('settings/reloadSeconds', { value: '10' })).status, 200);
     assert.equal((await put('settings/maxDifferenceMinutes', { value: '20' })).status, 200);
     const locations = [{ csvRecordNumber: null, latitude: 50, longitude: 3 }, ...review.records.map(record => ({
@@ -69,16 +69,22 @@ test('API and VROOM worker produce complete routes from an actual saved matrix',
     await writeVersionFile(version, 'matrix.json', JSON.stringify(matrix));
     assert.equal((await (await fetch(`${url}/matrix-calculation`)).json()).state, 'completed');
     assert.equal((await put('settings/Capacity', { value: '1' })).status, 200);
-    const oversized = await fetch(`${url}/route-calculation`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}'
-    });
-    assert.equal(oversized.status, 409);
-    assert.match((await oversized.json()).detail, /CSV-record 2.*capaciteit/);
-    assert.equal((await put('settings/Capacity', { value: '3' })).status, 200);
     assert.equal((await fetch(`${url}/route-calculation`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}'
     })).status, 202);
     let status;
+    for (let attempt = 0; attempt < 300; attempt++) {
+      status = await (await fetch(`${url}/route-calculation`)).json();
+      if (status.state !== 'running') break;
+      await wait(100);
+    }
+    assert.equal(status.state, 'completed', status.message);
+    const oneUnitRoutes = await (await fetch(`${url}/routes`)).json();
+    assert.equal(oneUnitRoutes.routes.flatMap(route => route.stops).length, 6);
+    assert.equal((await put('settings/Capacity', { value: '2' })).status, 200);
+    assert.equal((await fetch(`${url}/route-calculation`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}'
+    })).status, 202);
     for (let attempt = 0; attempt < 300; attempt++) {
       status = await (await fetch(`${url}/route-calculation`)).json();
       if (status.state !== 'running') break;
@@ -90,7 +96,7 @@ test('API and VROOM worker produce complete routes from an actual saved matrix',
     assert.ok(result.routes.every(route => route.stops.length > 0));
     assert.ok(result.routes.every(route => route.totalDurationSeconds === route.durationSeconds + route.serviceDurationSeconds + route.reloadDurationSeconds));
     assert.ok(result.routes.some(route => route.trips.length > 1));
-    assert.ok(result.routes.every(route => route.trips.every(trip => trip.packageCount <= 3)));
+    assert.ok(result.routes.every(route => route.trips.every(trip => trip.deliveryCount <= 2)));
     assert.ok(result.routes.every(route => route.reloadDurationSeconds === (route.trips.length - 1) * 10));
     assert.equal(result.metadata.serviceSecondsPerVisit, 90);
     assert.equal(result.routes.flatMap(route => route.stops).reduce((sum, stop) => sum + stop.serviceSeconds, 0), 540);
@@ -98,18 +104,7 @@ test('API and VROOM worker produce complete routes from an actual saved matrix',
       [2, 3, 4, 5, 6, 7]);
     assert.equal(result.metadata.maxAllowedDifferenceSeconds, 1200);
     assert.ok(result.metadata.actualDifferenceSeconds <= 1200);
-    assert.equal(result.oldRoutePlan.routes.length, 1);
-    const oldRoute = result.oldRoutePlan.routes[0];
-    assert.equal(oldRoute.driver, '1');
-    assert.deepEqual(oldRoute.stops.map(stop => stop.csvRecordNumber).sort((a, b) => a - b), [2, 3, 4, 5, 6, 7]);
-    assert.equal(oldRoute.trips.length, 6);
-    assert.ok(oldRoute.trips.every(trip => trip.packageCount === 2));
-    assert.equal(oldRoute.reloadDurationSeconds, 50);
-    assert.equal(oldRoute.serviceDurationSeconds, 540);
-    assert.equal(oldRoute.durationSeconds, 4200);
-    assert.equal(oldRoute.totalDurationSeconds, 4790);
-    assert.equal(result.oldRoutePlan.totalDistanceMeters, 4200);
-    assert.deepEqual(result.oldRoutePlan.unassignedRecords, []);
+    assert.equal('oldRoutePlan' in result, false);
     assert.equal((await put('settings/maxDifferenceMinutes', { value: '21' })).status, 200);
     assert.equal((await (await fetch(`${url}/route-calculation`)).json()).state, 'stale');
     assert.equal((await put('settings/maxDifferenceMinutes', { value: '20' })).status, 200);
@@ -117,7 +112,7 @@ test('API and VROOM worker produce complete routes from an actual saved matrix',
     assert.equal((await (await fetch(`${url}/route-calculation`)).json()).state, 'stale');
     assert.equal((await fetch(`${url}/routes`)).status, 409);
     for (const [index, invalid] of ['', '0', '-1', '1.5', 'onbekend'].entries()) {
-      const badCsv = `${header}\n1;Test;Teststraat;1;8500;Teststad;${invalid};;;;`;
+      const badCsv = `${header}\nTest;Teststraat;1;8500;Teststad;Product;${invalid};;;;;;`;
       const badUpload = await fetch(`${api}?name=Oude%20invoer%20${index}`, { method: 'POST', headers: { 'content-type': 'text/csv' }, body: csv });
       assert.equal(badUpload.status, 201);
       const { id: badVersion } = await badUpload.json();
@@ -135,7 +130,8 @@ test('API and VROOM worker produce complete routes from an actual saved matrix',
         method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}'
       });
       assert.equal(invalidResponse.status, 409);
-      assert.match((await invalidResponse.json()).detail, /CSV-record 2.*aantal pakketten/);
+      assert.match((await invalidResponse.json()).detail,
+        /CSV-record 2.*ongeldig productaantal|Levering 2 moet minstens één product bevatten/);
     }
     assert.equal((await put('settings/serviceSeconds', { value: '90' })).status, 200);
     assert.equal((await (await fetch(`${url}/route-calculation`)).json()).state, 'completed');

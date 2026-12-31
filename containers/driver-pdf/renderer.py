@@ -49,9 +49,18 @@ def validate(snapshot):
     for delivery in deliveries:
         _require(isinstance(delivery, dict), "Invalid delivery.")
         record = delivery.get("csvRecordNumber")
-        _require(_integer(record) and record not in by_record and _integer(delivery.get("packageCount")), "Invalid delivery.")
-        for field in ("name", "street", "houseNumber", "postcode", "municipality", "bellen", "remarkUpper"):
+        _require(_integer(record) and record not in by_record, "Invalid delivery.")
+        for field in ("name", "street", "houseNumber", "postcode", "municipality"):
             _require(isinstance(delivery.get(field), str), "Invalid delivery text.")
+        products = delivery.get("products")
+        _require(isinstance(products, list) and len(products) == 4, "Invalid delivery products.")
+        total_products = 0
+        for product in products:
+            _require(isinstance(product, dict) and isinstance(product.get("product"), str)
+                     and _integer(product.get("quantity"), 0), "Invalid delivery product.")
+            _require(product["quantity"] == 0 or bool(product["product"].strip()), "Product quantity has no product name.")
+            total_products += product["quantity"]
+        _require(total_products > 0, "Delivery has no products.")
         by_record[record] = delivery
     points = []
     for index, location in enumerate(locations):
@@ -80,8 +89,7 @@ def validate(snapshot):
                 index, record = stop.get("matrixIndex"), stop.get("csvRecordNumber")
                 _require(_integer(index) and index < len(locations) and _integer(record)
                          and record not in seen and locations[index]["csvRecordNumber"] == record
-                         and _integer(stop.get("packageCount"))
-                         and stop["packageCount"] == by_record[record]["packageCount"], "Invalid stop assignment.")
+                          and stop.get("deliveryCount") == 1, "Invalid stop assignment.")
                 seen.add(record)
     _require(seen == set(by_record), "Incomplete delivery coverage.")
     return by_record, points
@@ -178,13 +186,14 @@ def render(snapshot, output_dir, maps):
         driver = route["driver"]
         stops = [stop for trip in route["trips"] for stop in trip["stops"]]
         logger.info("Chauffeur %d: PDF voorbereiden voor %d leveringen.", driver, len(stops))
-        package_count = sum(stop["packageCount"] for stop in stops)
+        product_count = sum(product["quantity"] for stop in stops
+                            for product in deliveries[stop["csvRecordNumber"]]["products"])
         distance_kilometers = f"{route['distanceMeters'] / 1000:.1f}".replace(".", ",")
         estimated_minutes = math.ceil(route["totalDurationSeconds"] / 60)
         story = [
             Paragraph(f"Chauffeur {driver}", heading),
             Spacer(1, 4 * mm),
-            Paragraph(f"Totaal aantal pakketten: {package_count}", summary_count),
+            Paragraph(f"Totaal aantal producten: {product_count}", summary_count),
             Spacer(1, 1 * mm),
             Paragraph(f"Aantal adressen: {len(stops)}<br/>"
                       f"Geschatte afstand: {distance_kilometers} km<br/>"
@@ -230,9 +239,11 @@ def render(snapshot, output_dir, maps):
                         ("TOPPADDING", (0, 0), (-1, -1), 4),
                         ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
                     ]))
-                right = [Paragraph(f"{delivery['packageCount']} Pakketten", count)]
-                for label, key in (("Bellen", "bellen"), ("Opmerking", "remarkUpper")):
-                    right.append(Paragraph(f"<b>{label}:</b> {_text(delivery[key])}", regular))
+                right = []
+                for product in delivery["products"]:
+                    if product["quantity"] > 0:
+                        right.append(Paragraph(
+                            f"<b>{_text(product['product'])}:</b> {product['quantity']}", regular))
                 story.append(Table([[left, right]], colWidths=[90 * mm, 75 * mm],
                                    hAlign="LEFT", splitByRow=1, splitInRow=1,
                                    style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),

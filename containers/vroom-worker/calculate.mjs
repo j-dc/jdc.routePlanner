@@ -2,13 +2,13 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { balanceRoutes, completeRoutes, createOldGroups, routeCost, serviceTime, splitTrips } from './balance.mjs';
+import { balanceRoutes, completeRoutes, routeCost, serviceTime, splitTrips } from './balance.mjs';
 
 let requestBody = '';
 for await (const chunk of process.stdin) requestBody += chunk;
 const request = JSON.parse(requestBody);
 const { version, driverCount, matrixSha256: expectedHash, inputSha256, capacity, reloadSeconds,
-  maxDifferenceMinutes, serviceSeconds: serviceSecondsPerVisit, packageCounts: deliveryCounts, routeLabels } = request;
+  maxDifferenceMinutes, serviceSeconds: serviceSecondsPerVisit, deliveryCounts } = request;
 const maxDifferenceSeconds = maxDifferenceMinutes * 60;
 const outputDirectory = process.env.ROUTE_OUTPUT_DIR || '/output';
 const apiUrl = process.env.ROUTE_API_URL || 'http://routeplanner-api:8080/';
@@ -29,9 +29,10 @@ async function calculate() {
   if (!Array.isArray(locations) || locations.length < 2 || locations[0].csvRecordNumber !== null ||
       locations.slice(1).some(location => !Number.isSafeInteger(location.csvRecordNumber) || location.csvRecordNumber < 2) ||
       new Set(locations.slice(1).map(location => location.csvRecordNumber)).size !== locations.length - 1 ||
-      locations.length - 1 < driverCount || deliveryCounts.length !== locations.length - 1)
+      locations.length - 1 < driverCount || !Array.isArray(deliveryCounts) ||
+      deliveryCounts.length !== locations.length - 1 || deliveryCounts.some(count => count !== 1))
     fail('De matrix bevat geen geldige startlocatie of onvoldoende leveringen.');
-  const packageCounts = [0, ...deliveryCounts];
+  const deliveryUnits = [0, ...deliveryCounts];
   for (const matrix of [car?.durations, car?.distances, car?.costs]) {
     if (!Array.isArray(matrix) || matrix.length !== locations.length ||
         matrix.some(row => !Array.isArray(row) || row.length !== locations.length ||
@@ -69,7 +70,7 @@ async function calculate() {
         matrices: { car },
         jobs: remaining.map(index => ({
           id: index, location_index: locationIds[index], setup: serviceSecondsPerVisit,
-          delivery: [packageCounts[index]]
+          delivery: [deliveryUnits[index]]
         })),
         vehicles: Array.from({ length: vehicleCount }, (_, index) => ({
           id: index + 1, profile: 'car', start_index: 0, end_index: 0, capacity: [capacity]
@@ -91,7 +92,7 @@ async function calculate() {
       const unassigned = solution.unassigned.map(item => item.id);
       const expected = new Set(remaining);
       const all = [...assigned, ...unassigned];
-      if (wave.some(trip => trip.length === 0 || trip.reduce((sum, index) => sum + packageCounts[index], 0) > capacity) ||
+      if (wave.some(trip => trip.length === 0 || trip.reduce((sum, index) => sum + deliveryUnits[index], 0) > capacity) ||
           assigned.length === 0 || all.length !== remaining.length || new Set(all).size !== remaining.length ||
           all.some(index => !Number.isInteger(index) || !expected.has(index)))
         fail('VROOM gaf een onvolledige of ongeldige toewijzing terug.');
@@ -119,13 +120,13 @@ async function calculate() {
     initialTimes[driver] += routeCost(trip, car.durations) + serviceTime(trip, locationIds, serviceSecondsPerVisit);
   }
   const balanced = balanceRoutes(routes, car.durations, car.distances, locationIds, serviceSecondsPerVisit,
-    packageCounts, capacity, reloadSeconds, maxDifferenceSeconds);
+    deliveryUnits, capacity, reloadSeconds, maxDifferenceSeconds);
   const balancedIndices = balanced.routes.flat().filter(index => index !== 0);
   if (balanced.routes.length !== driverCount || balanced.routes.some(route => route.length === 0) ||
       balancedIndices.length !== locations.length - 1 || new Set(balancedIndices).size !== locations.length - 1 ||
       balancedIndices.some(index => !Number.isInteger(index) || index < 1 || index >= locations.length) ||
       balanced.routes.some((route, index) => splitTrips(route).some(trip => trip.length === 0 ||
-          trip.reduce((sum, item) => sum + packageCounts[item], 0) > capacity) ||
+          trip.reduce((sum, item) => sum + deliveryUnits[item], 0) > capacity) ||
         routeCost(route, car.durations) + serviceTime(route, locationIds, serviceSecondsPerVisit) +
           (splitTrips(route).length - 1) * reloadSeconds !== balanced.durations[index] ||
         routeCost(route, car.distances) !== balanced.distances[index]))
@@ -133,11 +134,6 @@ async function calculate() {
   const difference = Math.max(...balanced.durations) - Math.min(...balanced.durations);
   if (difference > maxDifferenceSeconds)
     fail(`De berekening vond geen volledige verdeling met maximaal ${maxDifferenceMinutes} minuten verschil in totale duur (gevonden: ${Math.ceil(difference / 60)} minuten).`);
-  const oldRoutes = createOldGroups(routeLabels, locations);
-  const solvedOldRoutes = oldRoutes && Array.from(oldRoutes.groups, ([driver, indices]) => {
-    const trips = solveTrips(indices, 1);
-    return [driver, trips.flatMap((trip, index) => index ? [0, ...trip] : trip)];
-  });
   const matrixStatus = await fetch(new URL(`api/versions/${encodeURIComponent(version)}/matrix-calculation`, apiUrl), { signal: AbortSignal.timeout(15000) });
   const settingsResponse = await fetch(new URL(`api/versions/${encodeURIComponent(version)}/settings`, apiUrl), { signal: AbortSignal.timeout(15000) });
   if (!matrixStatus.ok || !settingsResponse.ok) fail('De actuele matrix of instellingen konden niet worden gecontroleerd.');
@@ -156,12 +152,12 @@ async function calculate() {
     fail('De matrix of de instellingen zijn gewijzigd tijdens de berekening.');
   function summarizeRoute(route, driver) {
     const outputTrips = splitTrips(route).map(trip => ({
-      packageCount: trip.reduce((sum, item) => sum + packageCounts[item], 0),
+      deliveryCount: trip.reduce((sum, item) => sum + deliveryUnits[item], 0),
       durationSeconds: routeCost(trip, car.durations),
       distanceMeters: routeCost(trip, car.distances),
       stops: trip.map((matrixIndex, stopIndex) => ({
         matrixIndex, csvRecordNumber: locations[matrixIndex].csvRecordNumber,
-        packageCount: packageCounts[matrixIndex],
+        deliveryCount: deliveryUnits[matrixIndex],
         serviceSeconds: stopIndex === 0 || locationIds[trip[stopIndex - 1]] !== locationIds[matrixIndex]
           ? serviceSecondsPerVisit : 0
       }))
@@ -176,26 +172,17 @@ async function calculate() {
       trips: outputTrips, stops: outputTrips.flatMap(trip => trip.stops)
     };
   }
-  const oldSummaries = solvedOldRoutes && solvedOldRoutes.map(([driver, route]) => summarizeRoute(route, driver));
   const output = {
     metadata: {
       version, matrixSha256: expectedHash, inputSha256, driverCount, capacity, reloadSeconds,
       maxAllowedDifferenceSeconds: maxDifferenceSeconds, actualDifferenceSeconds: difference,
       serviceTimeModel: 'per-location-visit-v1', serviceSecondsPerVisit,
-      optimization: 'vroom-capacity-multitrip-v1',
+      optimization: 'vroom-capacity-multitrip-v2',
+      deliveryUnitModel: 'one-delivery-per-unit-v1',
       startAndEndIndex: 0
     },
     routes: balanced.routes.map((route, index) => summarizeRoute(route, index + 1)),
-    totalDistanceMeters: balanced.distances.reduce((sum, distance) => sum + distance, 0),
-    ...(oldSummaries && {
-      oldRoutePlan: {
-        metadata: { actualDifferenceSeconds: Math.max(...oldSummaries.map(route => route.totalDurationSeconds)) -
-          Math.min(...oldSummaries.map(route => route.totalDurationSeconds)) },
-        routes: oldSummaries,
-        totalDistanceMeters: oldSummaries.reduce((sum, route) => sum + route.distanceMeters, 0),
-        unassignedRecords: oldRoutes.unassignedRecords
-      }
-    })
+    totalDistanceMeters: balanced.distances.reduce((sum, distance) => sum + distance, 0)
   };
   const temporary = `${routePath}.${process.pid}.tmp`;
   try {

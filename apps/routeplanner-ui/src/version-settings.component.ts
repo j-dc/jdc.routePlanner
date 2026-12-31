@@ -15,12 +15,8 @@ interface RoutePlan {
   routes: { driver: number | string; durationSeconds: number; serviceDurationSeconds: number; totalDurationSeconds: number;
     reloadDurationSeconds: number; distanceMeters: number;
     stops: { csvRecordNumber: number }[];
-    trips: { packageCount: number; stops: { csvRecordNumber: number }[] }[] }[];
+    trips: { deliveryCount: number; stops: { csvRecordNumber: number }[] }[] }[];
 }
-interface RouteResult extends RoutePlan {
-  oldRoutePlan?: RoutePlan & { unassignedRecords: number[] };
-}
-
 @Component({
   selector: 'app-version-settings',
   standalone: true,
@@ -43,9 +39,9 @@ interface RouteResult extends RoutePlan {
           <p class="settings-error" *ngIf="drivers.value && !validDriverCount">Vul een geldig aantal chauffeurs in, niet groter dan het aantal leveringen.</p>
         </div>
         <div *ngSwitchCase="2" class="wizard-field">
-          <label for="wizard-capacity">Capaciteit per chauffeur (pakketten per rit)</label>
+          <label for="wizard-capacity">Capaciteit per chauffeur (leveringen per rit)</label>
           <input id="wizard-capacity" type="text" inputmode="numeric" [(ngModel)]="capacity.value" [disabled]="setupBusy">
-          <p class="settings-empty">Deze capaciteit geldt voor iedere chauffeur en voor iedere rit.</p>
+          <p class="settings-empty">Elke levering telt als één eenheid, ongeacht het aantal producten.</p>
           <p class="settings-error" *ngIf="!validCapacity">Vul een positief geheel getal in (maximaal 2147483647).</p>
         </div>
         <div *ngSwitchCase="3" class="wizard-field">
@@ -88,7 +84,7 @@ interface RouteResult extends RoutePlan {
           <button type="button" (click)="save(serviceSeconds)" [disabled]="loading || !settingsLoaded || serviceSeconds.busy || serviceSeconds.value === serviceSeconds.saved || !validServiceSeconds">Opslaan</button>
         </li>
         <li>
-          <label for="setting-Capacity">Capaciteit</label>
+          <label for="setting-Capacity">Leveringen per rit</label>
           <input id="setting-Capacity" type="text" inputmode="numeric" maxlength="1000" [(ngModel)]="capacity.value" [disabled]="loading || !settingsLoaded || capacity.busy">
           <button type="button" (click)="save(capacity)" [disabled]="loading || !settingsLoaded || capacity.busy || capacity.value === capacity.saved || !validCapacity">Opslaan</button>
         </li>
@@ -108,7 +104,7 @@ interface RouteResult extends RoutePlan {
       <p class="settings-error" *ngIf="!validCapacity && settingsLoaded">Vul een positief geheel getal voor de capaciteit in (maximaal 2147483647).</p>
       <p class="settings-error" *ngIf="!validReloadSeconds && settingsLoaded">Vul een niet-negatief geheel aantal seconden laadtijd in (maximaal 2147483647).</p>
       <p class="settings-error" *ngIf="!validMaxDifferenceMinutes && settingsLoaded">Vul een niet-negatief geheel tijdsverschil in minuten in (maximaal 2147483647).</p>
-      <p class="settings-empty">Capaciteit is het maximum aantal pakketten per rit. Laadtijd geldt bij tussentijdse terugkeer naar het depot.</p>
+      <p class="settings-empty">Een levering telt als één eenheid per rit, ongeacht het aantal producten. Laadtijd geldt bij tussentijdse terugkeer naar het depot.</p>
       </div>
     </section>
     <ng-template #startLocationEditor>
@@ -129,10 +125,8 @@ interface RouteResult extends RoutePlan {
     <section class="settings" *ngIf="settingsLoaded && setupComplete" aria-labelledby="route-calculation-title">
       <h2 id="route-calculation-title">Routeberekening</h2>
       <div class="calculation-actions">
-        <button type="button" (click)="calculateMatrix()" [disabled]="!settingsLoaded || !startLocation || startBusy || matrixBusy || matrixState === null || matrixState === 'running' || matrixState === 'busy'">{{ matrixState === 'running' || matrixBusy ? 'Bezig…' : 'Bereken Matrix' }}</button>
-        <button type="button" (click)="calculateRoute()" [disabled]="routeBusy || routeState === null || routeState === 'running' || routeState === 'busy'">{{ routeState === 'running' || routeBusy ? 'Bezig…' : 'Bereken route' }}</button>
-        <button type="button" (click)="renderRouteMaps()" [disabled]="!routeResult || mapBusy || mapState === null || mapState === 'running' || mapState === 'busy'">{{ mapState === 'running' || mapBusy ? 'Bezig…' : 'Render route kaarten' }}</button>
-        <button type="button" (click)="createPdfs()" [disabled]="!routeResult || pdfBusy || pdfState === null || pdfState === 'running' || pdfState === 'busy'">Maak chauffeur-PDF's</button>
+        <button type="button" (click)="calculateRoute()" [disabled]="!settingsLoaded || !startLocation || startBusy || matrixBusy || matrixState === null || matrixState === 'running' || matrixState === 'busy' || routeBusy || routeState === null || routeState === 'running' || routeState === 'busy' || routeWorkflowBusy">{{ routeWorkflowBusy ? 'Bezig…' : 'Bereken route' }}</button>
+        <button type="button" (click)="makeDriverPdfs()" [disabled]="!routeResult || mapBusy || mapState === null || mapState === 'running' || mapState === 'busy' || pdfBusy || pdfState === null || pdfState === 'running' || pdfState === 'busy' || pdfWorkflowBusy">{{ pdfWorkflowBusy ? 'Bezig…' : "Maak Chauffeur PDF's" }}</button>
       </div>
       <p class="settings-empty" *ngIf="settingsLoaded && !startLocation">Stel eerst een startlocatie in om de matrix te berekenen.</p>
       <p class="settings-error" *ngIf="matrixMessage" role="alert">{{ matrixMessage }}</p>
@@ -153,13 +147,6 @@ interface RouteResult extends RoutePlan {
       <div *ngIf="routeResult as result">
         <h3>Nieuwe route indeling</h3>
         <ng-container *ngTemplateOutlet="routeOverview; context: { $implicit: result }"></ng-container>
-        <div *ngIf="result.oldRoutePlan as oldPlan">
-          <h3>Oude route indeling</h3>
-          <p class="settings-error" *ngIf="oldPlan.unassignedRecords.length">
-            Deze oude indeling is onvolledig: geen RIT ingevuld voor CSV-records {{ oldPlan.unassignedRecords.join(', ') }}.
-          </p>
-          <ng-container *ngTemplateOutlet="routeOverview; context: { $implicit: oldPlan }"></ng-container>
-        </div>
       </div>
       <ng-template #routeOverview let-plan>
         <p>Totale afstand: {{ plan.totalDistanceMeters / 1000 | number:'1.1-1' }} km.
@@ -175,7 +162,7 @@ interface RouteResult extends RoutePlan {
             {{ route.distanceMeters / 1000 | number:'1.1-1' }} km.
             <ul>
               <li *ngFor="let trip of route.trips; let index = index">
-                Rit {{ index + 1 }} ({{ trip.packageCount }} pakketten):
+                Rit {{ index + 1 }} ({{ trip.deliveryCount }} leveringen):
                 <span *ngFor="let stop of trip.stops; let last = last">{{ stop.csvRecordNumber }}{{ last ? '' : ', ' }}</span>
               </li>
             </ul>
@@ -238,11 +225,17 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
   matrixMessage = '';
   routeBusy = false;
   routeState: MatrixStatus['state'] | null = null;
-  routeResult: RouteResult | null = null;
+  routeResult: RoutePlan | null = null;
   routeMessage = '';
+  routeWorkflowBusy = false;
+  private routeWorkflow: 'matrix' | 'route' | null = null;
+  private routeWorkflowStepStarted = false;
   mapBusy = false;
   mapState: PdfStatus['state'] | null = null;
   mapMessage = '';
+  pdfWorkflowBusy = false;
+  private pdfWorkflow: 'maps' | 'pdf' | null = null;
+  private pdfWorkflowStepStarted = false;
   pdfBusy = false;
   pdfState: PdfStatus['state'] | null = null;
   pdfMessage = '';
@@ -311,9 +304,15 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
     this.routeState = null;
     this.routeResult = null;
     this.routeMessage = '';
+    this.routeWorkflowBusy = false;
+    this.routeWorkflow = null;
+    this.routeWorkflowStepStarted = false;
     this.mapBusy = false;
     this.mapState = null;
     this.mapMessage = '';
+    this.pdfWorkflowBusy = false;
+    this.pdfWorkflow = null;
+    this.pdfWorkflowStepStarted = false;
     this.pdfBusy = false;
     this.pdfState = null;
     this.pdfMessage = '';
@@ -440,6 +439,18 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
           this.matrixMessage = status.state === 'failed' || status.state === 'stale'
             ? (status.message || 'De matrixberekening is niet beschikbaar.') : '';
         }
+        if (this.routeWorkflow === 'matrix' && this.routeWorkflowStepStarted) {
+          if (status.state === 'completed') {
+            this.routeWorkflow = 'route';
+            this.routeWorkflowStepStarted = false;
+            this.startRouteCalculation();
+            return;
+          }
+          if (status.state === 'failed' || status.state === 'stale') {
+            this.finishRouteWorkflow();
+            return;
+          }
+        }
         this.matrixTimer = setTimeout(() => this.refreshMatrixStatus(generation), 3000);
       },
       error: () => {
@@ -463,6 +474,7 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
         this.invalidateRoute();
         this.matrixState = 'running';
         this.matrixBusy = false;
+        if (this.routeWorkflow === 'matrix') this.routeWorkflowStepStarted = true;
         this.refreshMatrixStatus(generation);
       },
       error: (error: unknown) => {
@@ -471,6 +483,7 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
         this.matrixMessage = error instanceof HttpErrorResponse && typeof error.error?.detail === 'string'
           ? error.error.detail : 'De matrixberekening kon niet worden gestart.';
         this.matrixBusy = false;
+        if (this.routeWorkflow === 'matrix') this.finishRouteWorkflow();
         this.matrixTimer = setTimeout(() => this.refreshMatrixStatus(generation), 3000);
       }
     });
@@ -491,18 +504,25 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
           this.routeState = status.state;
           this.routeMessage = status.state === 'failed' || status.state === 'stale'
             ? (status.message || 'De routeberekening is niet beschikbaar.') : '';
+          if (this.routeWorkflow === 'route' && this.routeWorkflowStepStarted &&
+              (status.state === 'failed' || status.state === 'stale')) {
+            this.finishRouteWorkflow();
+            return;
+          }
           if (status.state !== 'completed') this.routeResult = null;
           else {
-            this.http.get<RouteResult>(`${url}/routes`).subscribe({
+            this.http.get<RoutePlan>(`${url}/routes`).subscribe({
               next: result => {
                 if (generation !== this.routeGeneration || this.routeState !== 'completed') return;
                 this.routeResult = result;
                 this.routeAvailabilityChange.emit(true);
+                if (this.routeWorkflow === 'route' && this.routeWorkflowStepStarted) this.finishRouteWorkflow();
               },
               error: () => {
                 if (generation === this.routeGeneration) {
                   this.routeResult = null;
                   this.routeMessage = 'De routes konden niet worden geladen.';
+                  if (this.routeWorkflow === 'route' && this.routeWorkflowStepStarted) this.finishRouteWorkflow();
                   this.routeTimer = setTimeout(() => this.refreshRouteStatus(generation), 3000);
                 }
               }
@@ -524,6 +544,14 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
   }
 
   calculateRoute(): void {
+    if (this.routeWorkflowBusy || !this.settingsLoaded || !this.startLocation || this.startBusy) return;
+    this.routeWorkflowBusy = true;
+    this.routeWorkflow = 'matrix';
+    this.routeWorkflowStepStarted = false;
+    this.calculateMatrix();
+  }
+
+  private startRouteCalculation(): void {
     const version = this.version;
     const generation = ++this.routeGeneration;
     clearTimeout(this.routeTimer);
@@ -537,6 +565,7 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
         if (generation !== this.routeGeneration) return;
         this.routeState = 'running';
         this.routeBusy = false;
+        if (this.routeWorkflow === 'route') this.routeWorkflowStepStarted = true;
         this.refreshRouteStatus(generation);
       },
       error: (error: unknown) => {
@@ -544,6 +573,7 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
         this.routeMessage = error instanceof HttpErrorResponse && typeof error.error?.detail === 'string'
           ? error.error.detail : 'De routeberekening kon niet worden gestart.';
         this.routeBusy = false;
+        if (this.routeWorkflow === 'route') this.finishRouteWorkflow();
         this.routeTimer = setTimeout(() => this.refreshRouteStatus(generation), 3000);
       }
     });
@@ -560,6 +590,18 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
         } else {
           this.mapState = status.state;
           this.mapMessage = status.state === 'failed' ? 'Routekaarten renderen is mislukt. Controleer de containerlogs.' : '';
+        }
+        if (this.pdfWorkflow === 'maps' && this.pdfWorkflowStepStarted) {
+          if (status.state === 'completed') {
+            this.pdfWorkflow = 'pdf';
+            this.pdfWorkflowStepStarted = false;
+            this.createPdfs();
+            return;
+          }
+          if (status.state === 'failed') {
+            this.finishPdfWorkflow();
+            return;
+          }
         }
         if (status.state === 'running' || status.state === 'busy' || this.mapState === null)
           this.mapTimer = setTimeout(() => this.refreshMapStatus(generation), 3000);
@@ -583,6 +625,7 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
         if (generation !== this.mapGeneration) return;
         this.mapBusy = false;
         this.mapState = 'running';
+        if (this.pdfWorkflow === 'maps') this.pdfWorkflowStepStarted = true;
         this.refreshMapStatus(generation);
       },
       error: (error: unknown) => {
@@ -590,6 +633,7 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
         this.mapBusy = false;
         this.mapMessage = error instanceof HttpErrorResponse && typeof error.error?.detail === 'string'
           ? error.error.detail : 'Routekaarten renderen kon niet worden gestart.';
+        if (this.pdfWorkflow === 'maps') this.finishPdfWorkflow();
         this.mapTimer = setTimeout(() => this.refreshMapStatus(generation), 3000);
       }
     });
@@ -607,6 +651,10 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
           this.pdfState = status.state;
           this.pdfMessage = status.state === 'failed' ? (status.message || 'PDF-generatie mislukt.') : '';
           this.pdfOutputDirectory = status.state === 'completed' ? (status.outputDirectory || '') : '';
+        }
+        if (this.pdfWorkflow === 'pdf' && this.pdfWorkflowStepStarted &&
+            (status.state === 'completed' || status.state === 'failed')) {
+          this.finishPdfWorkflow();
         }
         if (status.state === 'running' || status.state === 'busy' || this.pdfState === null)
           this.pdfTimer = setTimeout(() => this.refreshPdfStatus(generation), 3000);
@@ -631,6 +679,7 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
         if (generation !== this.pdfGeneration) return;
         this.pdfBusy = false;
         this.pdfState = 'running';
+        if (this.pdfWorkflow === 'pdf') this.pdfWorkflowStepStarted = true;
         this.refreshPdfStatus(generation);
       },
       error: (error: unknown) => {
@@ -638,9 +687,30 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
         this.pdfBusy = false;
         this.pdfMessage = error instanceof HttpErrorResponse && typeof error.error?.detail === 'string'
           ? error.error.detail : 'PDF-generatie kon niet worden gestart.';
+        if (this.pdfWorkflow === 'pdf') this.finishPdfWorkflow();
         this.pdfTimer = setTimeout(() => this.refreshPdfStatus(generation), 3000);
       }
     });
+  }
+
+  makeDriverPdfs(): void {
+    if (this.pdfWorkflowBusy || !this.routeResult) return;
+    this.pdfWorkflowBusy = true;
+    this.pdfWorkflow = 'maps';
+    this.pdfWorkflowStepStarted = false;
+    this.renderRouteMaps();
+  }
+
+  private finishRouteWorkflow(): void {
+    this.routeWorkflow = null;
+    this.routeWorkflowStepStarted = false;
+    this.routeWorkflowBusy = false;
+  }
+
+  private finishPdfWorkflow(): void {
+    this.pdfWorkflow = null;
+    this.pdfWorkflowStepStarted = false;
+    this.pdfWorkflowBusy = false;
   }
 
   private invalidateRoute(): void {

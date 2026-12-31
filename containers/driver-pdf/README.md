@@ -46,8 +46,11 @@ number to its PNG bytes. Snapshot fields are the camelCase
 contract: `version`, `routes`, `locations`, `deliveries`.
 The first location is the depot (`csvRecordNumber: null`);
 each other location and delivery must occur exactly once in the trips, indexed
-by `matrixIndex`. Delivery text fields are strings, missing notes use empty
-strings, and package counts are positive integers. The worker reads
+by `matrixIndex`. Delivery text fields are strings, and each delivery contains
+four product/quantity pairs. Quantities are non-negative integers; a positive
+quantity requires a product name, and every delivery must contain at least one
+product. Each route stop has a `deliveryCount` of one: product quantities do not
+affect route capacity. The worker reads
 `<output root>/<version>/route-maps/manifest.json` and each driver's PNG,
 verifying their hashes against the current snapshot before generating PDFs.
 Render the maps again after upgrading or changing the plan: missing, outdated
@@ -59,7 +62,7 @@ Their HTTPS links are intended to open the corresponding app on mobile devices
 that support universal links, or the map service in a browser. Opening a link
 contacts the selected third-party navigation service, which may receive the
 destination coordinates.
-Each PDF starts with the driver's total package count, address count, estimated
+Each PDF starts with the driver's total product quantity, address count, estimated
 distance and estimated duration, then the driver's map with OpenStreetMap
 attribution and route links, followed by deliveries in stop order. Distance
 is rounded to 0.1 km; duration includes driving, service and reload time and is

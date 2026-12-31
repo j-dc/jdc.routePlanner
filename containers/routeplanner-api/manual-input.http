@@ -13,6 +13,6 @@ Content-Type: application/json
 {
   "name": "Voorbeeld manueel",
   "addresses": [
-    { "name": "Voorbeeld", "street": "Teststraat", "houseNumber": "1", "postcode": "1000", "municipality": "Teststad", "packageCount": 1, "comment": "", "location": null }
+    { "name": "Voorbeeld", "street": "Teststraat", "houseNumber": "1", "postcode": "1000", "municipality": "Teststad", "product": "Pakket", "quantity": 1, "location": null }
   ]
 }

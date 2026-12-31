@@ -63,6 +63,7 @@ test('manual entry geocodes each address and saves the chosen locations', async 
     assert.equal(await save.isDisabled(), true);
     assert.equal(await search.isDisabled(), true);
 
+    await page.getByLabel('Product').fill('Brood');
     await page.getByLabel('Aantal').fill('3');
     await address.fill('Teststraat 1 Teststad');
     await address.press('Enter');
@@ -73,6 +74,7 @@ test('manual entry geocodes each address and saves the chosen locations', async 
     for (const query of ['Andere straat 9', 'Andere straat 9']) {
       await address.fill(query);
       await search.click();
+      await page.getByLabel('Product').fill('Fruit');
       await results.nth(0).getByRole('button', { name: /^Gebruik deze locatie/ }).click();
     }
     const entries = page.getByRole('list', { name: 'Ingegeven adressen' }).locator(':scope > li');
@@ -80,17 +82,17 @@ test('manual entry geocodes each address and saves the chosen locations', async 
     assert.equal(await entries.count(), 2);
     assert.equal(queries[0], 'Teststraat 1 Teststad');
     await save.click();
-    await page.locator('.step-button[aria-current="step"]').filter({ hasText: 'Geocoding' }).waitFor();
+    await page.getByText('Automatische adrescontrole loopt...').waitFor();
     assert.equal(saved.name, 'Manueel');
-    assert.deepEqual(saved.addresses.map(entry => [entry.street, entry.packageCount, entry.location.osmId]),
-      [['Teststraat', 3, 1], ['Andere straat', 1, 9]]);
+    assert.deepEqual(saved.addresses.map(entry => [entry.street, entry.product, entry.quantity, entry.location.osmId]),
+      [['Teststraat', 'Brood', 3, 1], ['Andere straat', 'Fruit', 1, 9]]);
   } finally {
     await browser.close();
     await new Promise(resolve => server.close(resolve));
   }
 });
 
-test('CSV field selection validates and optionally defaults invalid package counts', async () => {
+test('CSV field selection validates product data and maps legacy counts to Pakket', async () => {
   await new Promise(resolve => server.listen(18090, '127.0.0.1', resolve));
   const browser = await chromium.launch({ executablePath: '/usr/bin/chromium-browser', args: ['--no-sandbox'] });
   try {
@@ -149,7 +151,7 @@ test('CSV field selection validates and optionally defaults invalid package coun
     await page.getByText('CSV-record 2 mist een verplicht adresveld.').waitFor();
     assert.equal(await page.getByRole('heading', { name: 'Extra kolommen' }).count(), 0);
     await previous.click();
-    const counts = ['', '0', '-1', '1.5', '2147483648', '\uFEFF2', '2', '2147483647', '\u00852\u0085'];
+    const counts = ['', '0', '-1', '1.5', '2147483648', '\uFEFF2', '2', '2147483647'];
     const csv = ['straat;nr.;postcode;gemeente;aantal;alternatief;naam;rit;Opmerking;opmerking;bellen;klas',
       ...counts.map((count, index) => `Teststraat;${index + 1};1000;Teststad;${count};3;Bewoner;A;Groot;klein;ja;K1`)].join('\n');
     await file.setInputFiles({ name: 'test.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
@@ -157,43 +159,38 @@ test('CSV field selection validates and optionally defaults invalid package coun
     assert.equal(await page.getByRole('heading', { name: 'Voorbeeld' }).isVisible(), true);
     assert.ok((await page.getByRole('heading', { name: 'Voorbeeld' }).boundingBox()).y >
       (await page.locator('.input-actions').boundingBox()).y);
-    assert.equal(await page.locator('.preview-table tbody tr').count(), 9);
-    assert.equal(await page.locator('#package-count-column').count(), 0);
+    assert.equal(await page.locator('.preview-table tbody tr').count(), 8);
     await page.getByLabel('Huisnummer').selectOption('0');
     assert.equal(await next.isDisabled(), true);
     await page.getByLabel('Huisnummer').selectOption('1');
     await next.click();
-    await page.getByRole('heading', { name: 'Extra kolommen' }).waitFor();
-    assert.equal(await page.locator('.column-mapping select').count(), 2);
-    for (const column of ['rit', 'naam', 'bellen', 'opmerking', 'klas'])
-      assert.equal(await page.locator(`[id="extra-column-${column}"]`).count(), 0);
+    await page.getByRole('heading', { name: 'Naam en producten' }).waitFor();
+    assert.equal(await page.locator('.column-mapping select').count(), 9);
     const warning = page.locator('.input-layout .error-notice');
     await warning.waitFor();
-    assert.match(await warning.textContent(), /CSV-record 2.*6 levering/);
+    assert.match(await warning.textContent(), /CSV-record 2.*5 levering/);
     assert.equal(await page.getByRole('button', { name: 'Invoer opslaan' }).isDisabled(), true);
-    await page.locator('#package-count-column').selectOption('5');
+    const validCounts = ['1', '2', '3', '4', '5', '6', '2', '2147483647'];
+    const validCsv = ['straat;nr.;postcode;gemeente;aantal;alternatief;naam;rit;Opmerking;opmerking;bellen;klas',
+      ...validCounts.map((count, index) => `Teststraat;${index + 1};1000;Teststad;${count};3;Bewoner;A;Groot;klein;ja;K1`)].join('\n');
+    await previous.click();
+    await previous.click();
+    await file.setInputFiles({ name: 'geldig.csv', mimeType: 'text/csv', buffer: Buffer.from(validCsv) });
+    await page.getByRole('heading', { name: 'Adreskolommen' }).waitFor();
+    await next.click();
+    await page.getByRole('heading', { name: 'Naam en producten' }).waitFor();
     assert.equal(await warning.count(), 0);
-    await previous.click();
-    await previous.click();
-    await previous.click();
-    assert.equal(await versionName.inputValue(), 'Route middag');
-    await next.click();
-    assert.match(await page.getByText('Geselecteerd: test.csv').textContent(), /test\.csv/);
-    await next.click();
-    await next.click();
-    assert.equal(await page.locator('#package-count-column').inputValue(), '5');
-    assert.equal(await page.locator('#extra-column-Opmerking').inputValue(), '8');
     assert.equal(await page.getByRole('button', { name: 'Invoer opslaan' }).isEnabled(), true);
     failNextUpload = true;
     await page.getByRole('button', { name: 'Invoer opslaan' }).click();
     await page.getByText('Het invoerbestand kon niet worden opgeslagen.').waitFor();
-    assert.match(await page.locator('.step-button[aria-current="step"]').textContent(), /Invoer/);
+    assert.equal(await page.getByRole('heading', { name: 'Naam en producten' }).isVisible(), true);
     assert.equal(await page.locator('.toast-region .success-notice').count(), 0);
     await page.getByRole('button', { name: 'Invoer opslaan' }).click();
-    await page.locator('.step-button[aria-current="step"]').filter({ hasText: 'Geocoding' }).waitFor();
+    await page.getByText('Automatische adrescontrole loopt...').waitFor();
     const toast = page.locator('.toast-region .success-notice');
     await toast.waitFor();
-    assert.equal(await toast.textContent(), '9 leveringen opgeslagen.');
+    assert.equal(await toast.textContent(), '8 leveringen opgeslagen.');
     await page.getByText('Automatische adrescontrole loopt...').waitFor();
     assert.ok(statusRequests.includes('/api/versions/Route%20middag/address-check'));
     assert.deepEqual(starts, ['/api/versions/Route%20middag/address-check']);
@@ -208,9 +205,14 @@ test('CSV field selection validates and optionally defaults invalid package coun
     assert.equal(await page.getByText('5/9 adressen gecontroleerd').count(), 0);
     await toast.waitFor({ state: 'hidden', timeout: 7000 });
     assert.equal(uploads[0].name, 'Route middag');
-    assert.deepEqual(uploads[0].csv.split('\r\n').slice(1).map(row => row.split(';')[6]), Array(9).fill('3'));
-    assert.deepEqual(uploads[0].csv.split('\r\n')[1].split(';').filter((_, index) => [0, 1, 7, 8, 9, 10].includes(index)),
-      ['A', 'Bewoner', 'ja', 'Groot', 'klein', 'K1']);
+    const importedLines = uploads[0].csv.split('\r\n');
+    if (importedLines.at(-1) === '') importedLines.pop();
+    const firstImportedRows = importedLines.slice(1).map(row => row.split(';'));
+    assert.ok(firstImportedRows.every(row => row.length === 13));
+    assert.deepEqual(firstImportedRows.map(row => [row[5], row[6]]),
+      validCounts.map(count => ['Pakket', count]));
+    assert.ok(firstImportedRows.every(row => row[7] === '' && row[8] === '0' && row[9] === '' &&
+      row[10] === '0' && row[11] === '' && row[12] === '0'));
     await addPlanning.click();
     checkStatus = null;
     assert.equal(await versionSelect.inputValue(), '');
@@ -224,19 +226,22 @@ test('CSV field selection validates and optionally defaults invalid package coun
     assert.equal(await next.isDisabled(), true);
     await versionName.fill('Route ochtend');
     await next.click();
-    await file.setInputFiles({ name: 'test.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await file.setInputFiles({ name: 'geldig.csv', mimeType: 'text/csv', buffer: Buffer.from(validCsv) });
     await page.getByRole('heading', { name: 'Adreskolommen' }).waitFor();
     await next.click();
-    await warning.waitFor();
-    await page.locator('#package-count-column').selectOption('4');
-    await page.locator('#extra-column-Opmerking').selectOption('');
-    await page.getByLabel('Ontbrekende of ongeldige aantallen vervangen door 1').check();
-    assert.match(await page.locator('.input-layout .success-notice').textContent(), /6 levering.*op 1/);
-    await page.getByRole('button', { name: 'Invoer opslaan' }).click();
-    await page.locator('.step-button[aria-current="step"]').filter({ hasText: 'Geocoding' }).waitFor();
-    assert.deepEqual(uploads[1].csv.split('\r\n').slice(1).map(row => row.split(';')[6]),
-      ['1', '1', '1', '1', '1', '1', '2', '2147483647', '\u00852\u0085']);
-    assert.deepEqual(uploads[1].csv.split('\r\n')[1].split(';').slice(8, 10), ['', 'klein']);
+    await page.getByRole('heading', { name: 'Naam en producten' }).waitFor();
+    assert.equal(await warning.count(), 0);
+    const saveSecondInput = page.getByRole('button', { name: 'Invoer opslaan' });
+    assert.equal(await saveSecondInput.isEnabled(), true);
+    const secondUploadResponse = page.waitForResponse(response =>
+      response.request().method() === 'POST' && new URL(response.url()).searchParams.get('name') === 'Route ochtend');
+    await saveSecondInput.click();
+    await secondUploadResponse;
+    await page.getByText('Automatische adrescontrole loopt...').waitFor();
+    const secondImportedLines = uploads[1].csv.split('\r\n');
+    if (secondImportedLines.at(-1) === '') secondImportedLines.pop();
+    assert.deepEqual(secondImportedLines.slice(1).map(row => row.split(';')[6]), validCounts);
+    assert.equal(uploads[1].csv.split('\r\n')[1].split(';')[5], 'Pakket');
 
     await addPlanning.click();
     const missing = 'straat;nr.;postcode;gemeente\nTeststraat;1;1000;Teststad';
@@ -247,18 +252,11 @@ test('CSV field selection validates and optionally defaults invalid package coun
     await next.click();
     await warning.waitFor();
     assert.match(await warning.textContent(), /CSV-record 2/);
-    assert.equal(await page.getByLabel('Ontbrekende of ongeldige aantallen vervangen door 1').isChecked(), false);
     assert.equal(await page.getByRole('button', { name: 'Invoer opslaan' }).isDisabled(), true);
-    await page.getByLabel('Ontbrekende of ongeldige aantallen vervangen door 1').check();
-    await page.getByRole('button', { name: 'Invoer opslaan' }).click();
-    await page.locator('.step-button[aria-current="step"]').filter({ hasText: 'Geocoding' }).waitFor();
-    assert.equal(await toast.textContent(), '1 levering opgeslagen.');
-    assert.equal(uploads[2].csv.split('\r\n')[1].split(';')[6], '1');
-    await page.getByText('Automatische adrescontrole loopt...').waitFor();
+    assert.equal(uploads.length, 2);
     assert.deepEqual(starts, [
       '/api/versions/Route%20middag/address-check',
-      '/api/versions/Route%20ochtend/address-check',
-      '/api/versions/Route%20avond/address-check'
+      '/api/versions/Route%20ochtend/address-check'
     ]);
   } finally {
     await browser.close();
@@ -333,9 +331,14 @@ test('missing address checks start automatically without repeating failed or com
     await page.route('https://routing-api.localtest.me/**', route => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
-      const headers = { 'access-control-allow-origin': '*' };
+      const headers = {
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'GET, POST, OPTIONS',
+        'access-control-allow-headers': 'content-type',
+      };
       const reply = (status, body) => route.fulfill({ status, headers, contentType: 'application/json', body: JSON.stringify(body) });
-      if (path === '/api/versions') return reply(200, ['Retry', 'Existing', 'Busy', 'Conflict', 'Unavailable', 'Failed']);
+      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      if (path === '/api/versions') return reply(200, ['Existing', 'Retry', 'Busy', 'Conflict', 'Unavailable', 'Failed']);
       const version = path.split('/')[3];
       if (path.endsWith('/review')) {
         if (version === 'Existing')
@@ -743,7 +746,7 @@ test('route setup wizard persists ordered settings, resumes and supports later e
     assert.equal(await next.isDisabled(), true);
     await page.getByLabel('Aantal chauffeurs', { exact: true }).fill('2');
     await next.click();
-    await page.getByLabel('Capaciteit per chauffeur (pakketten per rit)').waitFor();
+    await page.getByLabel('Capaciteit per chauffeur (leveringen per rit)').waitFor();
     assert.equal(store.nieuwplan.settings.nmbDrivers, '2');
     await page.reload();
     await page.locator('#version-select').selectOption('nieuwplan');
@@ -753,7 +756,7 @@ test('route setup wizard persists ordered settings, resumes and supports later e
     await next.click();
     assert.equal(await page.getByLabel('Aantal chauffeurs', { exact: true }).inputValue(), '2');
     await next.click();
-    const capacity = page.getByLabel('Capaciteit per chauffeur (pakketten per rit)');
+    const capacity = page.getByLabel('Capaciteit per chauffeur (leveringen per rit)');
     await capacity.fill('0');
     assert.equal(await next.isDisabled(), true);
     await capacity.fill('35');
@@ -797,7 +800,7 @@ test('route setup wizard persists ordered settings, resumes and supports later e
     assert.equal(await settingsToggle.getAttribute('aria-expanded'), 'true');
     assert.equal(await page.getByText('Testdepot', { exact: true }).isVisible(), true);
     assert.equal(await page.getByLabel('Aantal Chauffeurs', { exact: true }).inputValue(), '2');
-    assert.equal(await page.getByLabel('Capaciteit', { exact: true }).inputValue(), '35');
+    assert.equal(await page.getByLabel('Leveringen per rit', { exact: true }).inputValue(), '35');
     assert.equal(await page.getByLabel('Laadtijd depot (sec)', { exact: true }).inputValue(), '45');
     const difference = page.getByLabel('Maximaal tijdsverschil (min)', { exact: true });
     assert.equal(await difference.inputValue(), '20');

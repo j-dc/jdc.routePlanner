@@ -158,7 +158,16 @@ public static class MatrixWorker
                         sources = sources.Select(location => new { lat = location.Latitude, lon = location.Longitude }),
                         targets = targets.Select(location => new { lat = location.Latitude, lon = location.Longitude }),
                         costing = "auto",
-                        costing_options = new { auto = new { shortest = true } },
+                        costing_options = new
+                        {
+                            auto = new
+                            {
+                                shortest = true,
+                                ignore_access = false,
+                                ignore_restrictions = false,
+                                ignore_oneways = false
+                            }
+                        },
                         units = "kilometers",
                         verbose = true
                     };

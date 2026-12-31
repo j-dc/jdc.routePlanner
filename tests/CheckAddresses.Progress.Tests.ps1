@@ -88,4 +88,19 @@ straat";2;1000;Teststad;1;;;;
         Test-Path -LiteralPath (Join-Path $script:Directory 'Planning/address-check.json') | Should -BeTrue
         Test-Path -LiteralPath (Join-Path $script:Directory 'Planning/address-check-progress.json') | Should -BeFalse
     }
+
+    It 'reads addresses from the canonical product CSV schema' {
+        $csv = @'
+naam;straat;huisnummer;postcode;plaats;product1;aantal1;product2;aantal2;product3;aantal3;product4;aantal4
+Bewoner;Teststraat;1;1000;Teststad;Brood;2;;;;;;
+'@
+        [System.IO.File]::WriteAllText((Join-Path $script:Directory 'ritten-Planning.csv'), $csv)
+
+        Invoke-ProgressCheck $script:Directory -Manual | Should -Be 0
+        $report = Get-Content -LiteralPath (Join-Path $script:Directory 'Planning/address-check.json') -Raw | ConvertFrom-Json
+        $report.TotalRecords | Should -Be 1
+        $report.Results[0].Address.Street | Should -Be 'Teststraat'
+        $report.Results[0].Address.HouseNumber | Should -Be '1'
+        $report.Results[0].Address.Municipality | Should -Be 'Teststad'
+    }
 }

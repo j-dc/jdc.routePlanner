@@ -9,10 +9,39 @@ public sealed record AddressCheckProgress(string? RunId, int? Completed, int? To
 public sealed record PlanningSummaryResponse(
     string Id, int Deliveries, bool HasReview, int? Accepted, int? Pending, int? Unresolved);
 
+public sealed record DeliveryInputRequest
+{
+    public string Name { get; init; } = string.Empty;
+    public string Street { get; init; } = string.Empty;
+    public string HouseNumber { get; init; } = string.Empty;
+    public string Postcode { get; init; } = string.Empty;
+    public string Municipality { get; init; } = string.Empty;
+    public string Product1 { get; init; } = string.Empty;
+    public int Quantity1 { get; init; }
+    public string Product2 { get; init; } = string.Empty;
+    public int Quantity2 { get; init; }
+    public string Product3 { get; init; } = string.Empty;
+    public int Quantity3 { get; init; }
+    public string Product4 { get; init; } = string.Empty;
+    public int Quantity4 { get; init; }
+}
+
+public sealed record ProductQuantity(string Product, int Quantity);
+
+public sealed record DeliveryCsvRow(
+    int CsvRecordNumber, string Name, string Street, string HouseNumber, string Postcode,
+    string Municipality, ProductQuantity[] Products);
+
+public sealed record DeliveryInputRecord(int CsvRecordNumber, DeliveryInputRequest Delivery);
+
+public sealed record DeliveryListResponse(string InputHash, List<DeliveryInputRecord> Deliveries);
+
+public sealed record ReplaceDeliveriesRequest(string InputHash, List<DeliveryInputRequest> Deliveries);
+
 /// <summary>Validated snapshot for a capacity-constrained route calculation.</summary>
 public sealed record RouteCalculationInput(
     string Version, string MatrixSha256, string InputSha256, int DriverCount,
-    int ServiceSeconds, int Capacity, int ReloadSeconds, int MaxDifferenceMinutes, int[] PackageCounts, string[] RouteLabels);
+    int ServiceSeconds, int Capacity, int ReloadSeconds, int MaxDifferenceMinutes, int[] DeliveryCounts);
 
 public sealed record AddressCheckReport
 {

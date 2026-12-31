@@ -87,10 +87,44 @@ interface PlanningOverview {
   error: string;
 }
 
+interface DeliveryInput {
+  name: string;
+  street: string;
+  houseNumber: string;
+  postcode: string;
+  municipality: string;
+  product1: string;
+  quantity1: number;
+  product2: string;
+  quantity2: number;
+  product3: string;
+  quantity3: number;
+  product4: string;
+  quantity4: number;
+}
+
+interface DeliveryInputRecord {
+  csvRecordNumber: number;
+  delivery: DeliveryInput;
+}
+
+interface DeliveryListResponse {
+  inputHash: string;
+  deliveries: DeliveryInputRecord[];
+}
+
 type ReviewFilter = 'open' | 'all' | 'accepted' | 'unresolved';
-type AddressColumn = 'straat' | 'nr.' | 'postcode' | 'gemeente';
-type ExtraColumn = 'rit' | 'naam' | 'bellen' | 'Opmerking' | 'opmerking' | 'klas';
+type AddressColumn = 'straat' | 'huisnummer' | 'postcode' | 'plaats';
 type InputPhase = 'name' | 'file' | 'address' | 'extras';
+
+interface ProductColumnMapping {
+  productKey: 'product1' | 'product2' | 'product3' | 'product4';
+  quantityKey: 'quantity1' | 'quantity2' | 'quantity3' | 'quantity4';
+  label: string;
+  productColumn: string;
+  quantityColumn: string;
+  defaultProduct: string;
+}
 
 @Component({
   selector: 'app-root',
@@ -105,12 +139,21 @@ export class AppComponent implements OnInit, OnDestroy {
 
   readonly addressColumns: { key: AddressColumn; label: string }[] = [
     { key: 'straat', label: 'Straat' },
-    { key: 'nr.', label: 'Huisnummer' },
+    { key: 'huisnummer', label: 'Huisnummer' },
     { key: 'postcode', label: 'Postcode' },
-    { key: 'gemeente', label: 'Gemeente' },
+    { key: 'plaats', label: 'Plaats' },
   ];
-  private readonly outputHeaders: (AddressColumn | ExtraColumn | 'aantal')[] =
-    ['rit', 'naam', 'straat', 'nr.', 'postcode', 'gemeente', 'aantal', 'bellen', 'Opmerking', 'opmerking', 'klas'];
+  private readonly outputHeaders = [
+    'naam', 'straat', 'huisnummer', 'postcode', 'plaats',
+    'product1', 'aantal1', 'product2', 'aantal2',
+    'product3', 'aantal3', 'product4', 'aantal4',
+  ];
+  readonly productColumns: ProductColumnMapping[] = [
+    { productKey: 'product1', quantityKey: 'quantity1', label: 'Product 1', productColumn: '', quantityColumn: '', defaultProduct: '' },
+    { productKey: 'product2', quantityKey: 'quantity2', label: 'Product 2', productColumn: '', quantityColumn: '', defaultProduct: '' },
+    { productKey: 'product3', quantityKey: 'quantity3', label: 'Product 3', productColumn: '', quantityColumn: '', defaultProduct: '' },
+    { productKey: 'product4', quantityKey: 'quantity4', label: 'Product 4', productColumn: '', quantityColumn: '', defaultProduct: '' },
+  ];
   private fileSelection = 0;
   private statusTimer: ReturnType<typeof setTimeout> | null = null;
   private geometryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -134,11 +177,9 @@ export class AppComponent implements OnInit, OnDestroy {
   csvName = '';
   csvHeaders: string[] = [];
   csvRows: string[][] = [];
-  columns: Record<AddressColumn, string> = { straat: '', 'nr.': '', postcode: '', gemeente: '' };
-  commentColumn = '';
-  packageCountColumn = '';
-  invalidPackageCountRecords: number[] = [];
-  defaultInvalidPackageCounts = false;
+  columns: Record<AddressColumn, string> = { straat: '', huisnummer: '', postcode: '', plaats: '' };
+  nameColumn = '';
+  invalidProductRecords: number[] = [];
   uploading = false;
   inputError = '';
   inputMessage = '';
@@ -193,10 +234,22 @@ export class AppComponent implements OnInit, OnDestroy {
   deletingVersion: string | null = null;
   confirmDeleteVersion: string | null = null;
   private managementGeneration = 0;
+  deliveries: DeliveryInput[] = [];
+  deliveriesLoading = false;
+  deliveriesSaving = false;
+  deliveriesChanged = false;
+  deliveriesError = '';
+  deliveriesStale = false;
+  inputHash = '';
+  csvImportOpen = false;
 
   ngOnInit(): void {
     this.http.get<string[]>(`${this.apiUrl}/api/versions`).subscribe({
-      next: versions => { this.versions = versions; this.versionsLoading = false; },
+      next: versions => {
+        this.versions = versions;
+        this.versionsLoading = false;
+        if (versions.length) this.selectVersion(versions[0]);
+      },
       error: error => {
         this.versionsLoading = false;
         this.versionError = this.errorText(error, 'De versies konden niet worden geladen.');
@@ -287,22 +340,30 @@ export class AppComponent implements OnInit, OnDestroy {
     this.csvName = '';
     this.csvHeaders = [];
     this.csvRows = [];
-    this.columns = { straat: '', 'nr.': '', postcode: '', gemeente: '' };
-    this.commentColumn = '';
-    this.packageCountColumn = '';
-    this.invalidPackageCountRecords = [];
-    this.defaultInvalidPackageCounts = false;
+    this.columns = { straat: '', huisnummer: '', postcode: '', plaats: '' };
+    this.nameColumn = '';
+    this.resetProductMappings();
+    this.invalidProductRecords = [];
     this.inputError = '';
     this.clearInputMessage();
     this.errorMessage = '';
     this.clearSavedMessage();
     this.document = null;
+    this.deliveries = [];
+    this.deliveriesLoading = false;
+    this.deliveriesSaving = false;
+    this.inputHash = '';
+    this.deliveriesChanged = false;
+    this.deliveriesError = '';
+    this.deliveriesStale = false;
+    this.csvImportOpen = false;
     this.activeRecordNumber = null;
     this.manualSearchResults.clear();
     this.checkRunning = false;
     this.checkPhase = null;
     this.checkProgress = null;
     this.checkBusy = false;
+    this.checkStarting = false;
     this.checkMissing = false;
     this.checkAvailable = false;
     this.checkStatusError = '';
@@ -311,8 +372,125 @@ export class AppComponent implements OnInit, OnDestroy {
     if (version === 'new') {
       this.step = 'input';
     } else {
+      this.loadDeliveries(version);
       this.showStep('review');
     }
+  }
+
+  private loadDeliveries(version: string): void {
+    this.deliveriesLoading = true;
+    this.deliveriesError = '';
+    this.http.get<DeliveryListResponse>(`${this.apiUrl}/api/versions/${encodeURIComponent(version)}/deliveries`).subscribe({
+      next: response => {
+        if (version !== this.selectedVersion) return;
+        this.inputHash = response.inputHash;
+        this.deliveries = response.deliveries.map(record => ({ ...record.delivery }));
+        this.deliveriesChanged = false;
+        this.deliveriesStale = false;
+        this.deliveriesLoading = false;
+      },
+      error: error => {
+        if (version !== this.selectedVersion) return;
+        this.deliveriesLoading = false;
+        this.deliveriesError = this.errorText(error, 'De leveringen konden niet worden geladen.');
+      },
+    });
+  }
+
+  reloadDeliveries(): void {
+    this.loadDeliveries(this.selectedVersion);
+  }
+
+  addDelivery(): void {
+    this.deliveries.push({
+      name: '',
+      street: '',
+      houseNumber: '',
+      postcode: '',
+      municipality: '',
+      product1: '',
+      quantity1: 0,
+      product2: '',
+      quantity2: 0,
+      product3: '',
+      quantity3: 0,
+      product4: '',
+      quantity4: 0,
+    });
+    this.deliveriesChanged = true;
+  }
+
+  removeDelivery(index: number): void {
+    this.deliveries.splice(index, 1);
+    this.deliveriesChanged = true;
+  }
+
+  saveDeliveries(): void {
+    if (!this.deliveriesChanged || this.deliveriesSaving || !this.deliveries.length || !this.inputHash) return;
+    const version = this.selectedVersion;
+    this.deliveriesSaving = true;
+    this.deliveriesError = '';
+    this.http.put<DeliveryListResponse>(`${this.apiUrl}/api/versions/${encodeURIComponent(version)}/deliveries`, {
+      inputHash: this.inputHash,
+      deliveries: this.deliveries,
+    }).subscribe({
+      next: response => {
+        if (version !== this.selectedVersion) return;
+        this.inputHash = response.inputHash;
+        this.deliveries = response.deliveries.map(record => ({ ...record.delivery }));
+        this.deliveriesChanged = false;
+        this.deliveriesStale = false;
+        this.deliveriesSaving = false;
+        this.document = null;
+        this.routeAvailable = false;
+        this.routeSetupComplete = false;
+        this.cancelGeometryPreparation();
+        this.checkMissing = true;
+        this.checkAvailable = true;
+        this.checkRunning = false;
+        this.checkBusy = false;
+        this.checkStatusError = '';
+        this.startAddressCheck();
+      },
+      error: error => {
+        if (version !== this.selectedVersion) return;
+        this.deliveriesSaving = false;
+        this.deliveriesError = this.errorText(error, 'De leveringen konden niet worden opgeslagen.');
+        this.deliveriesStale = error instanceof HttpErrorResponse && error.status === 409 &&
+          this.deliveriesError.includes('intussen gewijzigd');
+      },
+    });
+  }
+
+  importCsvIntoPlanning(): void {
+    if (!this.mappingValid || !this.csvRows.length || this.uploading) return;
+    const missingIndex = this.missingAddressIndex();
+    if (missingIndex >= 0) {
+      this.inputError = `CSV-record ${missingIndex + 2} mist een verplicht adresveld.`;
+      return;
+    }
+    if (this.invalidProductRecords.length) {
+      this.inputError = `CSV-record ${this.invalidProductRecords[0]} heeft ongeldige productgegevens. Controleer de productnamen en aantallen.`;
+      return;
+    }
+    const added = this.csvRows.map(row => this.mapDelivery(row));
+    this.deliveries.push(...added);
+    this.deliveriesChanged = true;
+    this.inputError = '';
+    this.csvImportOpen = false;
+    this.resetCsvImport();
+  }
+
+  private resetCsvImport(): void {
+    this.fileSelection++;
+    this.csvName = '';
+    this.csvHeaders = [];
+    this.csvRows = [];
+    this.columns = { straat: '', huisnummer: '', postcode: '', plaats: '' };
+    this.nameColumn = '';
+    this.resetProductMappings();
+    this.invalidProductRecords = [];
+    this.inputError = '';
   }
 
   showStep(step: 'input' | 'review' | 'routes'): void {
@@ -569,11 +747,10 @@ export class AppComponent implements OnInit, OnDestroy {
     this.csvName = '';
     this.csvHeaders = [];
     this.csvRows = [];
-    this.columns = { straat: '', 'nr.': '', postcode: '', gemeente: '' };
-    this.commentColumn = '';
-    this.packageCountColumn = '';
-    this.invalidPackageCountRecords = [];
-    this.defaultInvalidPackageCounts = false;
+    this.columns = { straat: '', huisnummer: '', postcode: '', plaats: '' };
+    this.nameColumn = '';
+    this.resetProductMappings();
+    this.invalidProductRecords = [];
     this.inputError = '';
     this.clearInputMessage();
     if (!file) return;
@@ -590,23 +767,38 @@ export class AppComponent implements OnInit, OnDestroy {
       if (parsed.errors.length) throw new Error('Het CSV-bestand is ongeldig of het scheidingsteken kon niet worden bepaald.');
       const headers = rows.shift();
       if (!headers || headers.length < 4 || !rows.length) throw new Error('Het CSV-bestand moet een kopregel en minstens één levering bevatten.');
-      const repeatedHeader = this.outputHeaders.find(header =>
-        !this.addressColumns.some(column => column.key === header) &&
-        headers.filter(source => source.trim() === header).length > 1);
-      if (repeatedHeader) throw new Error(`De kolom ${repeatedHeader} komt meer dan eens voor.`);
       const malformedIndex = rows.findIndex(row => row.length !== headers.length);
       if (malformedIndex >= 0) throw new Error(`CSV-record ${malformedIndex + 2} heeft een onjuist aantal kolommen.`);
       this.csvName = file.name;
       this.csvHeaders = headers;
       this.csvRows = rows;
+      const aliases: Record<AddressColumn, string[]> = {
+        straat: ['straat', 'street'],
+        huisnummer: ['huisnummer', 'nr.', 'huisnr', 'housenumber'],
+        postcode: ['postcode', 'postal code'],
+        plaats: ['plaats', 'gemeente', 'municipality', 'city'],
+      };
       for (const column of this.addressColumns) {
-        const index = headers.findIndex(header => header.trim().toLowerCase() === column.key);
+        const index = this.findCsvColumnIndex(headers, aliases[column.key]);
         if (index >= 0) this.columns[column.key] = String(index);
       }
-      const commentIndex = headers.findIndex(header => header.trim() === 'Opmerking');
-      this.commentColumn = commentIndex < 0 ? '' : String(commentIndex);
-      const packageCountIndex = headers.findIndex(header => header.trim() === 'aantal');
-      this.setPackageCountColumn(packageCountIndex < 0 ? '' : String(packageCountIndex));
+      this.nameColumn = this.findCsvColumn(headers, ['naam', 'name']);
+      this.productColumns.forEach((mapping, index) => {
+        const productName = `product${index + 1}`;
+        const quantityName = `aantal${index + 1}`;
+        const productColumn = this.findCsvColumnIndex(headers, [productName]);
+        const quantityColumn = this.findCsvColumnIndex(headers, [quantityName]);
+        mapping.productColumn = productColumn < 0 ? '' : String(productColumn);
+        mapping.quantityColumn = quantityColumn < 0 ? '' : String(quantityColumn);
+      });
+      if (!this.productColumns[0].quantityColumn) {
+        const oldCountColumn = this.findCsvColumnIndex(headers, ['aantal']);
+        if (oldCountColumn >= 0) {
+          this.productColumns[0].quantityColumn = String(oldCountColumn);
+          this.productColumns[0].defaultProduct = 'Pakket';
+        }
+      }
+      this.refreshInvalidProductRecords();
       this.inputPhase = 'address';
     } catch (error) {
       if (selection === this.fileSelection) {
@@ -614,11 +806,27 @@ export class AppComponent implements OnInit, OnDestroy {
           ? error.message : 'Het bestand kon niet als UTF-8 worden gelezen.';
       }
     }
+
+  }
+
+  private findCsvColumnIndex(headers: string[], names: string[]): number {
+    const accepted = new Set(names.map(name => name.toLowerCase()));
+    return headers.findIndex(header => accepted.has(header.trim().toLowerCase()));
+  }
+
+  private findCsvColumn(headers: string[], names: string[]): string {
+    const index = this.findCsvColumnIndex(headers, names);
+    return index < 0 ? '' : String(index);
   }
 
   get mappingValid(): boolean {
-    const values = this.addressColumns.map(column => this.columns[column.key]);
-    return values.every(value => value !== '') && new Set(values).size === values.length;
+    const values = [
+      ...this.addressColumns.map(column => this.columns[column.key]),
+      this.nameColumn,
+      ...this.productColumns.flatMap(mapping => [mapping.productColumn, mapping.quantityColumn]),
+    ].filter(value => value !== '');
+    return this.addressColumns.every(column => this.columns[column.key] !== '') &&
+      new Set(values).size === values.length;
   }
 
   get versionNameError(): string {
@@ -631,44 +839,92 @@ export class AppComponent implements OnInit, OnDestroy {
     return '';
   }
 
-  setPackageCountColumn(column: string): void {
-    this.packageCountColumn = column;
-    this.invalidPackageCountRecords = this.csvRows
-      .map((row, index) => this.validPackageCount(column === '' ? '' : row[Number(column)]) ? 0 : index + 2)
+  setProductColumn(index: number, field: 'productColumn' | 'quantityColumn', value: string): void {
+    this.productColumns[index][field] = value;
+    if (field === 'productColumn') this.productColumns[index].defaultProduct = '';
+    this.refreshInvalidProductRecords();
+  }
+
+  private resetProductMappings(): void {
+    for (const [index, mapping] of this.productColumns.entries()) {
+      mapping.productColumn = '';
+      mapping.quantityColumn = '';
+      mapping.defaultProduct = '';
+      mapping.label = `Product ${index + 1}`;
+    }
+  }
+
+  private refreshInvalidProductRecords(): void {
+    this.invalidProductRecords = this.csvRows
+      .map((row, index) => this.validProducts(row) ? 0 : index + 2)
       .filter(record => record !== 0);
   }
 
-  private validPackageCount(value: string): boolean {
-    const trimmed = value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
-    const count = Number(trimmed);
-    return /^[0-9]+$/.test(trimmed) && count >= 1 && count <= 2147483647;
+  private validProducts(row: string[]): boolean {
+    let total = 0;
+    for (const mapping of this.productColumns) {
+      const product = mapping.productColumn === ''
+        ? mapping.defaultProduct
+        : row[Number(mapping.productColumn)]?.trim() ?? '';
+      const rawQuantity = mapping.quantityColumn === '' ? '' : row[Number(mapping.quantityColumn)]?.trim() ?? '';
+      if (rawQuantity !== '' && !/^[0-9]+$/.test(rawQuantity)) return false;
+      const quantity = rawQuantity === '' ? 0 : Number(rawQuantity);
+      if (!Number.isSafeInteger(quantity) || quantity > 2147483647) return false;
+      if (quantity > 0 && !product) return false;
+      if (product.length > 300 || /[\u0000-\u001f\u007f]/.test(product)) return false;
+      total += quantity;
+    }
+    return total > 0;
+  }
+
+  private mappedProduct(row: string[], mapping: ProductColumnMapping): { product: string; quantity: number } {
+    const product = mapping.productColumn === ''
+      ? mapping.defaultProduct
+      : row[Number(mapping.productColumn)]?.trim() ?? '';
+    const rawQuantity = mapping.quantityColumn === '' ? '' : row[Number(mapping.quantityColumn)]?.trim() ?? '';
+    return { product, quantity: rawQuantity === '' ? 0 : Number(rawQuantity) };
+  }
+
+  private mapDelivery(row: string[]): DeliveryInput {
+    const value = (column: string): string => column === '' ? '' : row[Number(column)] ?? '';
+    const [product1, product2, product3, product4] = this.productColumns.map(mapping => this.mappedProduct(row, mapping));
+    return {
+      name: value(this.nameColumn),
+      street: value(this.columns.straat),
+      houseNumber: value(this.columns.huisnummer),
+      postcode: value(this.columns.postcode),
+      municipality: value(this.columns.plaats),
+      product1: product1.product, quantity1: product1.quantity,
+      product2: product2.product, quantity2: product2.quantity,
+      product3: product3.product, quantity3: product3.quantity,
+      product4: product4.product, quantity4: product4.quantity,
+    };
   }
 
   private missingAddressIndex(): number {
-    return this.csvRows.findIndex(row => this.addressColumns.some(column => !row[Number(this.columns[column.key])].trim()));
+    return this.csvRows.findIndex(row => this.addressColumns.some(column => !row[Number(this.columns[column.key])]?.trim()));
   }
 
   uploadCsv(): void {
-    if (this.versionNameError || !this.mappingValid || !this.csvRows.length || this.uploading ||
-        (this.invalidPackageCountRecords.length > 0 && !this.defaultInvalidPackageCounts)) return;
+    if (this.versionNameError || !this.mappingValid || !this.csvRows.length || this.uploading) return;
     const missingIndex = this.missingAddressIndex();
     if (missingIndex >= 0) {
       this.inputError = `CSV-record ${missingIndex + 2} mist een verplicht adresveld.`;
       return;
     }
-    const indices = this.outputHeaders.map(header => {
-      if (header === 'straat' || header === 'nr.' || header === 'postcode' || header === 'gemeente') {
-        return Number(this.columns[header]);
-      }
-      if (header === 'aantal') return this.packageCountColumn === '' ? -1 : Number(this.packageCountColumn);
-      if (header === 'Opmerking') return this.commentColumn === '' ? -1 : Number(this.commentColumn);
-      return this.csvHeaders.findIndex(source => source.trim() === header);
-    });
-    const csv = Papa.unparse({ fields: this.outputHeaders, data: this.csvRows.map(row => indices.map((index, outputIndex) => {
-      const value = index < 0 ? '' : row[index];
-      return this.outputHeaders[outputIndex] === 'aantal' && this.defaultInvalidPackageCounts && !this.validPackageCount(value) ? '1' : value;
-    })) },
-      { delimiter: ';', newline: '\r\n' });
+    if (this.invalidProductRecords.length) {
+      this.inputError = `CSV-record ${this.invalidProductRecords[0]} heeft ongeldige productgegevens. Controleer de productnamen en aantallen.`;
+      return;
+    }
+    const csv = Papa.unparse({
+      fields: this.outputHeaders,
+      data: this.csvRows.map(row => {
+        const delivery = this.mapDelivery(row);
+        return [delivery.name, delivery.street, delivery.houseNumber, delivery.postcode, delivery.municipality,
+          delivery.product1, delivery.quantity1, delivery.product2, delivery.quantity2,
+          delivery.product3, delivery.quantity3, delivery.product4, delivery.quantity4];
+      }),
+    }, { delimiter: ';', newline: '\r\n' });
     this.uploading = true;
     this.inputError = '';
     this.clearInputMessage();
@@ -699,8 +955,8 @@ export class AppComponent implements OnInit, OnDestroy {
       houseNumber: entry.location.houseNumber,
       postcode: entry.location.postcode,
       municipality: entry.location.municipality,
-      packageCount: entry.packageCount,
-      comment: entry.comment,
+      product: entry.product,
+      quantity: entry.quantity,
       location: entry.location,
     }));
     this.uploading = true;

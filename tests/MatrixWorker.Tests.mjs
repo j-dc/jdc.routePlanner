@@ -117,7 +117,10 @@ test('matrix worker batches, preserves indices, rejects failures and detects int
     assert.ok(batches.every(batch => [batch.sources, batch.targets].every(locations =>
       new Set(locations.map(location => JSON.stringify([location.lat, location.lon]))).size === locations.length)));
     assert.ok(batches.every(batch => batch.sources.length <= 20 && batch.targets.length <= 20 &&
-      batch.costing === 'auto' && batch.costing_options.auto.shortest === true));
+      batch.costing === 'auto' && batch.costing_options.auto.shortest === true &&
+      batch.costing_options.auto.ignore_access === false &&
+      batch.costing_options.auto.ignore_restrictions === false &&
+      batch.costing_options.auto.ignore_oneways === false));
     invalid = true;
     assert.equal((await start()).status, 202);
     assert.match((await until('failed')).message, /onbereikbare/);

@@ -146,13 +146,12 @@ async Task<RouteCalculationInput> GetRouteInputAsync(string version, Cancellatio
     var capacity = GetNonNegativeSetting(settings, "Capacity", 60, false);
     var reloadSeconds = GetNonNegativeSetting(settings, "reloadSeconds", 10, true);
     var maxDifferenceMinutes = GetNonNegativeSetting(settings, "maxDifferenceMinutes", 30, true);
-    var (inputHash, counts, routeLabels) = await InputCsvStore.ReadPackageCountsAsync(
-        InputCsvStore.InputPath(inputCsvPath, version), capacity, cancellationToken);
+    var (inputHash, counts) = await InputCsvStore.ReadDeliveryCountsAsync(
+        InputCsvStore.InputPath(inputCsvPath, version), cancellationToken);
     if (counts.Count != input.Locations.Count - 1 ||
         input.Locations.Skip(1).Any(location => !counts.ContainsKey(location.CsvRecordNumber!.Value)))
-        throw new InvalidDataException("De pakketaantallen komen niet overeen met de bevestigde leveringen.");
-    var packageCounts = input.Locations.Skip(1).Select(location => counts[location.CsvRecordNumber!.Value]).ToArray();
-    var labels = input.Locations.Skip(1).Select(location => routeLabels[location.CsvRecordNumber!.Value]).ToArray();
+        throw new InvalidDataException("De leveringen komen niet overeen met de bevestigde adressen.");
+    var deliveryCounts = input.Locations.Skip(1).Select(location => counts[location.CsvRecordNumber!.Value]).ToArray();
     var client = app.Services.GetRequiredService<HttpClient>();
     using var response = await client.GetAsync(new Uri(new Uri(matrixWorkerUrl), $"status/{Uri.EscapeDataString(version)}"), cancellationToken);
     response.EnsureSuccessStatusCode();
@@ -165,7 +164,7 @@ async Task<RouteCalculationInput> GetRouteInputAsync(string version, Cancellatio
     if (!MatrixMatches(matrix.RootElement.GetProperty("metadata"), input))
         throw new InvalidDataException("De matrix is verouderd; bereken deze opnieuw.");
     return new RouteCalculationInput(version, Convert.ToHexString(SHA256.HashData(bytes)), inputHash,
-        count, serviceSeconds, capacity, reloadSeconds, maxDifferenceMinutes, packageCounts, labels);
+        count, serviceSeconds, capacity, reloadSeconds, maxDifferenceMinutes, deliveryCounts);
 }
 
 async Task<MatrixStatus> GetRouteStatusAsync(string version, HttpClient client, CancellationToken cancellationToken)
@@ -188,12 +187,10 @@ async Task<MatrixStatus> GetRouteStatusAsync(string version, HttpClient client, 
             serviceSeconds.GetInt32() != input.ServiceSeconds)
             return new MatrixStatus("stale", "De levertijd is gewijzigd; bereken de routes opnieuw.");
         if (!metadata.TryGetProperty("optimization", out var optimization) ||
-            optimization.GetString() != "vroom-capacity-multitrip-v1")
+            optimization.GetString() != "vroom-capacity-multitrip-v2" ||
+            !metadata.TryGetProperty("deliveryUnitModel", out var deliveryUnitModel) ||
+            deliveryUnitModel.GetString() != "one-delivery-per-unit-v1")
             return new MatrixStatus("stale", "De routeoptimalisatie is gewijzigd; bereken de routes opnieuw.");
-        if (input.RouteLabels.Any(label => label.Length > 0) &&
-            (!routes.RootElement.TryGetProperty("oldRoutePlan", out var oldRoutePlan) ||
-             oldRoutePlan.ValueKind != JsonValueKind.Object))
-            return new MatrixStatus("stale", "De oude route-indeling ontbreekt; bereken de routes opnieuw.");
         if (metadata.GetProperty("version").GetString() != version ||
             metadata.GetProperty("matrixSha256").GetString() != input.MatrixSha256 ||
             metadata.GetProperty("inputSha256").GetString() != input.InputSha256 ||
@@ -208,6 +205,31 @@ async Task<MatrixStatus> GetRouteStatusAsync(string version, HttpClient client, 
     {
         return new MatrixStatus("stale", "De routes zijn niet meer geldig; controleer de matrix en instellingen.");
     }
+}
+
+async Task<bool> VersionHasRunningTaskAsync(string version, HttpClient client, CancellationToken cancellationToken)
+{
+    var escaped = Uri.EscapeDataString(version);
+    var statuses = new[]
+    {
+        new Uri(new Uri(brokerUrl), $"status/{escaped}"),
+        new Uri(new Uri(brokerUrl), $"geometry/status/{escaped}"),
+        new Uri(new Uri(brokerUrl), $"route-maps/status/{escaped}"),
+        new Uri(new Uri(matrixWorkerUrl), $"status/{escaped}"),
+        new Uri(new Uri(routeWorkerUrl), $"status/{escaped}"),
+        new Uri(new Uri(pdfWorkerUrl), $"status/{escaped}")
+    };
+    foreach (var uri in statuses)
+    {
+        using var response = await client.GetAsync(uri, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        var status = await response.Content.ReadFromJsonAsync<AddressCheckStatus>(cancellationToken)
+            ?? throw new JsonException("Een taakstatus is ongeldig.");
+        if (status.State == "running") return true;
+        if (status.State is not ("idle" or "busy" or "completed" or "failed" or "stale"))
+            throw new JsonException("Een taakstatus is ongeldig.");
+    }
+    return false;
 }
 
 async Task<JsonElement> ReadOsmGeometryAsync(string version, CancellationToken cancellationToken)
@@ -329,6 +351,84 @@ app.MapGet("/api/versions/{version}", (string version) =>
         ? Results.Ok(new { id = version })
         : Results.NotFound());
 
+app.MapGet("/api/versions/{version}/deliveries", async (string version, CancellationToken cancellationToken) =>
+{
+    if (!InputCsvStore.VersionExists(inputCsvPath, version)) return Results.NotFound();
+    try
+    {
+        return Results.Ok(await InputCsvStore.ReadEditableDeliveriesAsync(
+            InputCsvStore.InputPath(inputCsvPath, version), cancellationToken));
+    }
+    catch (FileNotFoundException)
+    {
+        return Results.NotFound();
+    }
+    catch (InvalidDataException exception)
+    {
+        return Results.Problem(exception.Message, statusCode: StatusCodes.Status409Conflict);
+    }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+    {
+        return Results.Problem("De leveringen konden niet worden gelezen.", statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+})
+.WithName("GetDeliveries")
+.WithSummary("Haal de bewerkbare leveringen van een planning op")
+.Produces<DeliveryListResponse>()
+.ProducesProblem(StatusCodes.Status409Conflict)
+.ProducesProblem(StatusCodes.Status503ServiceUnavailable)
+.Produces(StatusCodes.Status404NotFound);
+
+app.MapPut("/api/versions/{version}/deliveries", async (
+    string version,
+    ReplaceDeliveriesRequest request,
+    HttpRequest httpRequest,
+    HttpClient client,
+    CancellationToken cancellationToken) =>
+{
+    if (!InputCsvStore.VersionExists(inputCsvPath, version)) return Results.NotFound();
+    if (!HasAllowedJsonOrigin(httpRequest))
+        return Results.Problem("Invalid request origin or content type.", statusCode: StatusCodes.Status403Forbidden);
+    try
+    {
+        if (await VersionHasRunningTaskAsync(version, client, cancellationToken))
+            return Results.Problem("Deze planning wordt nog verwerkt en kan nu niet worden aangepast.", statusCode: StatusCodes.Status409Conflict);
+        var updated = await InputCsvStore.ReplaceDeliveriesAsync(
+            inputCsvPath, version, request, cancellationToken);
+        return Results.Ok(updated);
+    }
+    catch (StaleInputException)
+    {
+        return Results.Problem("De leveringen zijn intussen gewijzigd. Laad de planning opnieuw voordat je wijzigingen opslaat.", statusCode: StatusCodes.Status409Conflict);
+    }
+    catch (InvalidDataException exception)
+    {
+        return Results.Problem(exception.Message, statusCode: StatusCodes.Status400BadRequest);
+    }
+    catch (FileNotFoundException)
+    {
+        return Results.NotFound();
+    }
+    catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException)
+    {
+        return Results.Problem("De taakstatus kon niet worden gecontroleerd; de leveringen zijn niet aangepast.", statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+    {
+        return Results.Problem("De leveringen konden niet worden opgeslagen.", statusCode: StatusCodes.Status500InternalServerError);
+    }
+})
+.WithMetadata(new RequestSizeLimitAttribute(10 * 1024 * 1024))
+.WithName("ReplaceDeliveries")
+.WithSummary("Vervang de leveringen en maak resultaten opnieuw noodzakelijk")
+.Produces<DeliveryListResponse>()
+.ProducesProblem(StatusCodes.Status400BadRequest)
+.ProducesProblem(StatusCodes.Status403Forbidden)
+.ProducesProblem(StatusCodes.Status409Conflict)
+.ProducesProblem(StatusCodes.Status500InternalServerError)
+.ProducesProblem(StatusCodes.Status503ServiceUnavailable)
+.Produces(StatusCodes.Status404NotFound);
+
 app.MapGet("/api/versions/{version}/summary", async (string version, CancellationToken cancellationToken) =>
 {
     var store = GetReviewStore(version);
@@ -337,7 +437,8 @@ app.MapGet("/api/versions/{version}/summary", async (string version, Cancellatio
     {
         if (!File.Exists(GetVersionFilePath(version, "address-check.json")))
         {
-            var (_, deliveries, _) = await InputCsvStore.ReadDeliveriesAsync(InputCsvStore.InputPath(inputCsvPath, version), int.MaxValue, cancellationToken);
+            var (_, deliveries) = await InputCsvStore.ReadDeliveriesAsync(
+                InputCsvStore.InputPath(inputCsvPath, version), cancellationToken);
             return Results.Ok(new PlanningSummaryResponse(version, deliveries.Count, false, null, null, null));
         }
         var review = await store.GetAsync(cancellationToken);
@@ -367,27 +468,8 @@ app.MapDelete("/api/versions/{version}", async (string version, HttpRequest requ
         return Results.Problem("Invalid request origin or content type.", statusCode: 403);
     try
     {
-        var escaped = Uri.EscapeDataString(version);
-        var statuses = new[]
-        {
-            new Uri(new Uri(brokerUrl), $"status/{escaped}"),
-            new Uri(new Uri(brokerUrl), $"geometry/status/{escaped}"),
-            new Uri(new Uri(brokerUrl), $"route-maps/status/{escaped}"),
-            new Uri(new Uri(matrixWorkerUrl), $"status/{escaped}"),
-            new Uri(new Uri(routeWorkerUrl), $"status/{escaped}"),
-            new Uri(new Uri(pdfWorkerUrl), $"status/{escaped}")
-        };
-        foreach (var uri in statuses)
-        {
-            using var response = await client.GetAsync(uri, cancellationToken);
-            if (!response.IsSuccessStatusCode)
-                return Results.Problem("De taakstatus is niet beschikbaar; de planning is niet verwijderd.", statusCode: 503);
-            var status = await response.Content.ReadFromJsonAsync<AddressCheckStatus>(cancellationToken);
-            if (status?.State == "running")
-                return Results.Problem("Deze planning wordt nog verwerkt en kan nu niet worden verwijderd.", statusCode: 409);
-            if (status?.State is not ("idle" or "busy" or "completed" or "failed" or "stale"))
-                return Results.Problem("De taakstatus is ongeldig; de planning is niet verwijderd.", statusCode: 503);
-        }
+        if (await VersionHasRunningTaskAsync(version, client, cancellationToken))
+            return Results.Problem("Deze planning wordt nog verwerkt en kan nu niet worden verwijderd.", statusCode: 409);
 
         var versionDirectory = OutputPaths.VersionDirectory(outputDirectory, version);
         if (Directory.Exists(versionDirectory))
@@ -583,8 +665,8 @@ app.MapGet("/api/versions/{version}/driver-pdf-data", async (string version, Htt
         var routeBytes = await File.ReadAllBytesAsync(routePath, cancellationToken);
         var matrixPath = MatrixWorker.MatrixPath(outputDirectory, version);
         var matrixBytes = await File.ReadAllBytesAsync(matrixPath, cancellationToken);
-        var (inputHash, rows, _) = await InputCsvStore.ReadDeliveriesAsync(
-            InputCsvStore.InputPath(inputCsvPath, version), input.Capacity, cancellationToken);
+        var (inputHash, rows) = await InputCsvStore.ReadDeliveriesAsync(
+            InputCsvStore.InputPath(inputCsvPath, version), cancellationToken);
         if (inputHash != input.InputSha256 || Convert.ToHexString(SHA256.HashData(matrixBytes)) != input.MatrixSha256)
             return Results.Problem("De invoer of matrix is gewijzigd.", statusCode: 409);
         using var routes = JsonDocument.Parse(routeBytes);
@@ -592,7 +674,7 @@ app.MapGet("/api/versions/{version}/driver-pdf-data", async (string version, Htt
         var deliveries = rows.Select(row => new
         {
             row.CsvRecordNumber, row.Name, row.Street, row.HouseNumber, row.Postcode, row.Municipality,
-            row.PackageCount, row.Bellen, row.RemarkUpper, row.RemarkLower
+            Products = row.Products
         }).ToArray();
         var currentRouteBytes = await File.ReadAllBytesAsync(routePath, cancellationToken);
         if ((await GetRouteStatusAsync(version, client, cancellationToken)).State != "completed" ||
@@ -870,9 +952,10 @@ app.MapPost("/api/manual-versions", async (ManualPlanningRequest body, HttpReque
         var version = await InputCsvStore.SaveAsync(input, inputCsvPath, outputDirectory, reviewPath, body.Name ?? string.Empty, cancellationToken);
         try
         {
+            var savedCsv = await File.ReadAllBytesAsync(InputCsvStore.InputPath(inputCsvPath, version), cancellationToken);
             await ManualInput.WriteSelectionsAsync(ManualInput.SelectionsPath(GetReviewFilePath(version)), new ManualSelections
             {
-                InputSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(csv)),
+                InputSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(savedCsv)),
                 Records = records
             }, cancellationToken);
         }

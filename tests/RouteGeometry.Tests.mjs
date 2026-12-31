@@ -64,7 +64,10 @@ test('geometry follows each depot trip and rejects failed or changed inputs', as
       [[3, 50], [3.02, 50.02]], [[3.02, 50.02], [3, 50]]
     ]);
     assert.equal(calls.length, 4);
-    assert.ok(calls.every(call => call.costing === 'auto' && call.costing_options.auto.shortest === true));
+    assert.ok(calls.every(call => call.costing === 'auto' && call.costing_options.auto.shortest === true &&
+      call.costing_options.auto.ignore_access === false &&
+      call.costing_options.auto.ignore_restrictions === false &&
+      call.costing_options.auto.ignore_oneways === false));
     fail = true;
     await assert.rejects(getRouteGeometry('legacy', directory, url), /Valhalla/);
     fail = false;

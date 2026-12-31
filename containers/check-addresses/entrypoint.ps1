@@ -9,6 +9,11 @@ $geocoderBaseUrl = $env:GEOCODER_BASE_URL
 $version = $env:CHECK_ADDRESSES_VERSION
 $geocodingModulePath = Join-Path -Path $PSScriptRoot -ChildPath 'Geocoding.psm1'
 $expectedHeaders = [string[]]@(
+    'naam', 'straat', 'huisnummer', 'postcode', 'plaats',
+    'product1', 'aantal1', 'product2', 'aantal2',
+    'product3', 'aantal3', 'product4', 'aantal4'
+)
+$legacyHeaders = [string[]]@(
     'rit', 'naam', 'straat', 'nr.', 'postcode', 'gemeente',
     'aantal', 'bellen', 'Opmerking', 'opmerking', 'klas'
 )
@@ -86,14 +91,29 @@ try {
     }
 
     $headers = $parser.ReadFields()
-    if ($headers.Count -ne $expectedHeaders.Count) {
-        throw 'The input CSV header does not match the required schema.'
-    }
-    for ($headerIndex = 0; $headerIndex -lt $expectedHeaders.Count; $headerIndex++) {
-        if (-not [string]::Equals($headers[$headerIndex], $expectedHeaders[$headerIndex], [System.StringComparison]::Ordinal)) {
-            throw 'The input CSV header does not match the required schema.'
+    $isLegacySchema = $headers.Count -eq $legacyHeaders.Count
+    if ($isLegacySchema) {
+        for ($headerIndex = 0; $headerIndex -lt $legacyHeaders.Count; $headerIndex++) {
+            if (-not [string]::Equals($headers[$headerIndex], $legacyHeaders[$headerIndex], [System.StringComparison]::Ordinal)) {
+                $isLegacySchema = $false
+                break
+            }
         }
     }
+    $isCurrentSchema = $headers.Count -eq $expectedHeaders.Count
+    if ($isCurrentSchema) {
+        for ($headerIndex = 0; $headerIndex -lt $expectedHeaders.Count; $headerIndex++) {
+            if (-not [string]::Equals($headers[$headerIndex], $expectedHeaders[$headerIndex], [System.StringComparison]::Ordinal)) {
+                $isCurrentSchema = $false
+                break
+            }
+        }
+    }
+    if (-not $isLegacySchema -and -not $isCurrentSchema) {
+        throw 'The input CSV header does not match the required schema.'
+    }
+    $expectedColumnCount = if ($isLegacySchema) { $legacyHeaders.Count } else { $expectedHeaders.Count }
+    $addressIndexes = if ($isLegacySchema) { @(2, 3, 4, 5) } else { @(1, 2, 3, 4) }
 
     $rows = [System.Collections.Generic.List[object]]::new()
     while (-not $parser.EndOfData) {
@@ -130,15 +150,15 @@ try {
             FromCache = $false
         }
 
-        if ($null -eq $fields -or $fields.Count -ne $expectedHeaders.Count) {
+        if ($null -eq $fields -or $fields.Count -ne $expectedColumnCount) {
             $result.Status = 'malformed_row'
             $result.Reason = 'field_count_mismatch'
             $results.Add([pscustomobject]$result)
             continue
         }
 
-        $result.Rit = $fields[0].Trim()
-        $addressParts = @($fields[2].Trim(), $fields[3].Trim(), $fields[4].Trim(), $fields[5].Trim())
+        $result.Rit = ''
+        $addressParts = @($addressIndexes | ForEach-Object { $fields[$_].Trim() })
         $result.Address = [ordered]@{
             Street = $addressParts[0]
             HouseNumber = $addressParts[1]
