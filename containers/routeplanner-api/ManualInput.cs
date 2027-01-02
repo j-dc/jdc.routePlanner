@@ -58,14 +58,15 @@ public static class ManualInput
                     throw new InvalidDataException($"Adres {number} bevat een ongeldig of te lang veld.");
                 return text;
             }
-            if (address.Quantity < 1)
+            var product = Field(address.Product, false);
+            var quantity = product.Length == 0 && address.Quantity == 0 ? 1 : address.Quantity;
+            if (quantity < 1 || (product.Length == 0 && quantity != 1))
                 throw new InvalidDataException($"Adres {number} heeft geen geldig positief productaantal.");
-            var product = Field(address.Product, true);
             string[] fields =
             [
                 Field(address.Name, false), Field(address.Street, true), Field(address.HouseNumber, true),
                 Field(address.Postcode, true), Field(address.Municipality, true), product,
-                address.Quantity.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                quantity.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "", "0", "", "0", "", "0"
             ];
             csv.AppendJoin(';', fields.Select(field => $"\"{field.Replace("\"", "\"\"")}\"")).Append("\r\n");

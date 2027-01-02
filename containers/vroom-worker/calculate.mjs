@@ -146,7 +146,7 @@ async function calculate() {
     typeof settings.settings[key] === 'string' && /^[0-9]+$/.test(settings.settings[key]) ? Number(settings.settings[key]) : NaN;
   if (status.state !== 'completed' || !/^[0-9]+$/.test(settings.settings?.nmbDrivers || '') ||
       Number(settings.settings.nmbDrivers) !== driverCount || currentServiceSeconds !== serviceSecondsPerVisit ||
-      settingNumber('Capacity', 60) !== capacity || settingNumber('reloadSeconds', 10) !== reloadSeconds ||
+      settingNumber('Capacity', 60) !== capacity || settingNumber('reloadSeconds', 600) !== reloadSeconds ||
       settingNumber('maxDifferenceMinutes', 30) !== maxDifferenceMinutes ||
       hash(await readFile(matrixPath)) !== expectedHash)
     fail('De matrix of de instellingen zijn gewijzigd tijdens de berekening.');

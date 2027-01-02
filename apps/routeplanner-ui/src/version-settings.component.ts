@@ -49,10 +49,6 @@ interface RoutePlan {
           <input id="wizard-reload" type="text" inputmode="numeric" [(ngModel)]="reloadSeconds.value" [disabled]="setupBusy">
           <p class="settings-empty">De laadtijd geldt bij tussentijdse terugkeer naar het depot.</p>
           <p class="settings-error" *ngIf="!validReloadSeconds">Vul een niet-negatief geheel aantal seconden in (maximaal 2147483647).</p>
-          <label for="wizard-max-difference">Maximaal tijdsverschil (minuten)</label>
-          <input id="wizard-max-difference" type="text" inputmode="numeric" [(ngModel)]="maxDifferenceMinutes.value" [disabled]="setupBusy">
-          <p class="settings-empty">Standaard 20 minuten; dit kan later ook in de instellingen worden aangepast.</p>
-          <p class="settings-error" *ngIf="!validMaxDifferenceMinutes">Vul een niet-negatief geheel aantal minuten in (maximaal 2147483647).</p>
         </div>
       </ng-container>
       <p class="settings-error" *ngIf="error" role="alert">{{ error }}</p>
@@ -206,7 +202,7 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
   drivers: SettingRow = { key: 'nmbDrivers', value: '', saved: '', busy: false };
   serviceSeconds: SettingRow = { key: 'serviceSeconds', value: '60', saved: '', busy: false };
   capacity: SettingRow = { key: 'Capacity', value: '60', saved: '', busy: false };
-  reloadSeconds: SettingRow = { key: 'reloadSeconds', value: '10', saved: '', busy: false };
+  reloadSeconds: SettingRow = { key: 'reloadSeconds', value: '600', saved: '', busy: false };
   maxDifferenceMinutes: SettingRow = { key: 'maxDifferenceMinutes', value: '30', saved: '', busy: false };
   setupComplete = false;
   setupStep = 0;
@@ -273,7 +269,7 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
     if (this.setupStep === 0) return this.startLocation !== null;
     if (this.setupStep === 1) return this.validDriverCount;
     if (this.setupStep === 2) return this.validCapacity;
-    return this.validReloadSeconds && this.validMaxDifferenceMinutes;
+    return this.validReloadSeconds;
   }
 
   ngOnChanges(): void {
@@ -287,7 +283,7 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
     this.drivers = { key: 'nmbDrivers', value: '', saved: '', busy: false };
     this.serviceSeconds = { key: 'serviceSeconds', value: '60', saved: '', busy: false };
     this.capacity = { key: 'Capacity', value: '60', saved: '', busy: false };
-    this.reloadSeconds = { key: 'reloadSeconds', value: '10', saved: '', busy: false };
+    this.reloadSeconds = { key: 'reloadSeconds', value: '600', saved: '', busy: false };
     this.maxDifferenceMinutes = { key: 'maxDifferenceMinutes', value: '30', saved: '', busy: false };
     this.settingsLoaded = false;
     this.loading = false;
@@ -344,7 +340,7 @@ export class VersionSettingsComponent implements OnChanges, OnDestroy {
         this.capacity.value = capacity ?? '60';
         this.capacity.saved = capacity ?? '';
         const reloadSeconds = document.settings[this.reloadSeconds.key];
-        this.reloadSeconds.value = reloadSeconds ?? '10';
+        this.reloadSeconds.value = reloadSeconds ?? '600';
         this.reloadSeconds.saved = reloadSeconds ?? '';
         const maxDifferenceMinutes = document.settings[this.maxDifferenceMinutes.key];
         const setupState = document.settings['routeSetupState'];

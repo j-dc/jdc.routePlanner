@@ -53,14 +53,20 @@ def validate(snapshot):
         for field in ("name", "street", "houseNumber", "postcode", "municipality"):
             _require(isinstance(delivery.get(field), str), "Invalid delivery text.")
         products = delivery.get("products")
-        _require(isinstance(products, list) and len(products) == 4, "Invalid delivery products.")
+        _require(isinstance(products, list) and len(products) > 0, "Invalid delivery products.")
         total_products = 0
-        for product in products:
+        named_products = 0
+        has_named_product = False
+        for index, product in enumerate(products):
             _require(isinstance(product, dict) and isinstance(product.get("product"), str)
                      and _integer(product.get("quantity"), 0), "Invalid delivery product.")
-            _require(product["quantity"] == 0 or bool(product["product"].strip()), "Product quantity has no product name.")
+            _require(product["quantity"] == 0 or bool(product["product"].strip())
+                     or (index == 0 and product["quantity"] == 1), "Product quantity has no product name.")
             total_products += product["quantity"]
-        _require(total_products > 0, "Delivery has no products.")
+            if product["product"].strip():
+                has_named_product = True
+                named_products += product["quantity"]
+        _require(total_products > 0 and (not has_named_product or named_products > 0), "Invalid product quantities.")
         by_record[record] = delivery
     points = []
     for index, location in enumerate(locations):
@@ -187,7 +193,8 @@ def render(snapshot, output_dir, maps):
         stops = [stop for trip in route["trips"] for stop in trip["stops"]]
         logger.info("Chauffeur %d: PDF voorbereiden voor %d leveringen.", driver, len(stops))
         product_count = sum(product["quantity"] for stop in stops
-                            for product in deliveries[stop["csvRecordNumber"]]["products"])
+                            for product in deliveries[stop["csvRecordNumber"]]["products"]
+                            if product["product"].strip())
         distance_kilometers = f"{route['distanceMeters'] / 1000:.1f}".replace(".", ",")
         estimated_minutes = math.ceil(route["totalDurationSeconds"] / 60)
         story = [
@@ -241,7 +248,7 @@ def render(snapshot, output_dir, maps):
                     ]))
                 right = []
                 for product in delivery["products"]:
-                    if product["quantity"] > 0:
+                    if product["quantity"] > 0 and product["product"].strip():
                         right.append(Paragraph(
                             f"<b>{_text(product['product'])}:</b> {product['quantity']}", regular))
                 story.append(Table([[left, right]], colWidths=[90 * mm, 75 * mm],

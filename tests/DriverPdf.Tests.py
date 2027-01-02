@@ -139,6 +139,19 @@ class DriverPdfTests(unittest.TestCase):
         self.assertNotIn(b"Bellen", content)
         self.assertNotIn(b"Opmerking", content)
 
+    def test_more_than_four_products_are_included_in_pdf(self):
+        data = snapshot()
+        data["deliveries"][0]["products"].append({"product": "Extra product", "quantity": 3})
+        output = self.root / "output"
+        output.mkdir()
+        renderer.render(data, output, maps_for(data))
+        pdf = (output / "chauffeur-1.pdf").read_bytes()
+        streams = re.findall(rb"/ASCII85Decode\s*/FlateDecode.*?stream\r?\n(.*?)endstream", pdf, re.S)
+        content = b"\n".join(zlib.decompress(base64.a85decode(stream.strip(), adobe=True))
+                             for stream in streams)
+        self.assertIn(b"Extra product:", content)
+        self.assertIn(b"Totaal aantal producten: 13", content)
+
     def test_delivery_columns_are_side_by_side(self):
         data = snapshot()
         for delivery in data["deliveries"]:
@@ -326,6 +339,26 @@ class DriverPdfTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(renderer.InvalidSnapshot):
                 renderer.render(bad, output, maps_for(bad))
         self.assertEqual(list(output.iterdir()), [])
+
+    def test_delivery_without_products_is_rendered_without_a_phantom_product(self):
+        data = snapshot()
+        data["deliveries"][0]["products"] = [
+            {"product": "", "quantity": 1}, *[{"product": "", "quantity": 0} for _ in range(3)]
+        ]
+        output = self.root / "output"
+        output.mkdir()
+        renderer.render(data, output, maps_for(data))
+        pdf = (output / "chauffeur-1.pdf").read_bytes()
+        streams = re.findall(rb"/ASCII85Decode\s*/FlateDecode.*?stream\r?\n(.*?)endstream", pdf, re.S)
+        content = b"\n".join(zlib.decompress(base64.a85decode(stream.strip(), adobe=True))
+                             for stream in streams)
+        self.assertIn(b"Test 2", content)
+        self.assertIn(b"Totaal aantal producten: 5", content)
+        self.assertIn(b"Product 3:", content)
+        self.assertNotIn(b"Product 2:", content)
+        data["deliveries"][0]["products"][0]["quantity"] = 2
+        with self.assertRaises(renderer.InvalidSnapshot):
+            renderer.validate(data)
 
     def test_driver_files_keep_their_own_stops_and_navigation_links(self):
         data = snapshot()

@@ -100,10 +100,13 @@ try {
             }
         }
     }
-    $isCurrentSchema = $headers.Count -eq $expectedHeaders.Count
+    $isCurrentSchema = $headers.Count -ge $expectedHeaders.Count -and (($headers.Count - 5) % 2 -eq 0)
     if ($isCurrentSchema) {
-        for ($headerIndex = 0; $headerIndex -lt $expectedHeaders.Count; $headerIndex++) {
-            if (-not [string]::Equals($headers[$headerIndex], $expectedHeaders[$headerIndex], [System.StringComparison]::Ordinal)) {
+        for ($headerIndex = 0; $headerIndex -lt $headers.Count; $headerIndex++) {
+            $expected = if ($headerIndex -lt 5) { $expectedHeaders[$headerIndex] }
+                elseif (($headerIndex - 5) % 2 -eq 0) { "product$([int](($headerIndex - 5) / 2) + 1)" }
+                else { "aantal$([int](($headerIndex - 6) / 2) + 1)" }
+            if (-not [string]::Equals($headers[$headerIndex], $expected, [System.StringComparison]::Ordinal)) {
                 $isCurrentSchema = $false
                 break
             }
@@ -112,7 +115,7 @@ try {
     if (-not $isLegacySchema -and -not $isCurrentSchema) {
         throw 'The input CSV header does not match the required schema.'
     }
-    $expectedColumnCount = if ($isLegacySchema) { $legacyHeaders.Count } else { $expectedHeaders.Count }
+    $expectedColumnCount = if ($isLegacySchema) { $legacyHeaders.Count } else { $headers.Count }
     $addressIndexes = if ($isLegacySchema) { @(2, 3, 4, 5) } else { @(1, 2, 3, 4) }
 
     $rows = [System.Collections.Generic.List[object]]::new()
@@ -121,9 +124,79 @@ try {
     }
     $parser.Close()
     $parser = $null
+
+    $reusable = @{}
+    $previousReviewFingerprint = $null
+    $reusePath = Join-Path $reportDirectory 'address-check-reuse.json'
+    if (Test-Path -LiteralPath $reportPath -PathType Leaf) {
+        $sourceReportBytes = [System.IO.File]::ReadAllBytes($reportPath)
+        $sourceReport = [System.Text.Encoding]::UTF8.GetString($sourceReportBytes) | ConvertFrom-Json
+        $sourceReportHash = (Get-FileHash -LiteralPath $reportPath -Algorithm SHA256).Hash
+        $reuse = $null
+        if ($sourceReport.InputSha256 -eq $inputSha256) {
+            $hasher = [System.Security.Cryptography.IncrementalHash]::CreateHash([System.Security.Cryptography.HashAlgorithmName]::SHA256)
+            try {
+                $hasher.AppendData($sourceReportBytes)
+                $hasher.AppendData([System.IO.File]::ReadAllBytes($inputPath))
+                $fingerprint = [Convert]::ToHexString($hasher.GetHashAndReset())
+            }
+            finally { $hasher.Dispose() }
+            $identity = [ordered]@{}
+            foreach ($sourceResult in $sourceReport.Results) {
+                $identity["$($sourceResult.CsvRecordNumber)"] = [int]$sourceResult.CsvRecordNumber
+            }
+            $reuse = [pscustomobject]@{
+                InputSha256 = $inputSha256
+                SourceInputSha256 = $inputSha256
+                SourceReportSha256 = $sourceReportHash
+                PreviousReviewFingerprint = $fingerprint
+                Records = [pscustomobject]$identity
+            }
+        }
+        elseif (Test-Path -LiteralPath $reusePath -PathType Leaf) {
+            $reuse = [System.IO.File]::ReadAllText($reusePath) | ConvertFrom-Json
+        }
+        if ($reuse.InputSha256 -eq $inputSha256 -and $reuse.SourceReportSha256 -eq $sourceReportHash) {
+            if ($sourceReport.InputSha256 -ne $reuse.SourceInputSha256 -or
+                $reuse.PreviousReviewFingerprint -notmatch '^[0-9a-fA-F]{64}$') {
+                throw 'The address-check reuse metadata is invalid.'
+            }
+            $sourceResults = @{}
+            foreach ($sourceResult in $sourceReport.Results) {
+                if ($sourceResults.ContainsKey([int]$sourceResult.CsvRecordNumber)) {
+                    throw 'The previous address-check report contains duplicate records.'
+                }
+                $sourceResults[[int]$sourceResult.CsvRecordNumber] = $sourceResult
+            }
+            $previousReviewFingerprint = $reuse.PreviousReviewFingerprint
+            foreach ($entry in $reuse.Records.PSObject.Properties) {
+                $number = 0
+                if (-not [int]::TryParse($entry.Name, [ref]$number) -or $number -lt 2 -or $number -gt ($rows.Count + 1)) {
+                    throw 'The address-check reuse metadata contains an invalid record number.'
+                }
+                $sourceNumber = [int]$entry.Value
+                if (-not $sourceResults.ContainsKey($sourceNumber)) { continue }
+                $candidate = $sourceResults[$sourceNumber]
+                $fields = $rows[$number - 2]
+                if ($fields.Count -ne $expectedColumnCount -or $null -eq $candidate.Address -or
+                    [string]::IsNullOrWhiteSpace($candidate.Status) -or
+                    $candidate.Status -in @('unchecked', 'geocoder_error')) { continue }
+                $parts = @($addressIndexes | ForEach-Object { $fields[$_].Trim() })
+                if ($parts[0] -cne $candidate.Address.Street -or $parts[1] -cne $candidate.Address.HouseNumber -or
+                    $parts[2] -cne $candidate.Address.Postcode -or $parts[3] -cne $candidate.Address.Municipality) { continue }
+                $copy = $candidate.PSObject.Copy()
+                $copy.CsvRecordNumber = $number
+                $copy | Add-Member -NotePropertyName PreviousCsvRecordNumber -NotePropertyValue $sourceNumber -Force
+                $reusable[$number] = $copy
+            }
+        }
+    }
+
     $progressPath = Join-Path $reportDirectory 'address-check-progress.json'
     if ($runId) { [void][System.IO.Directory]::CreateDirectory($reportDirectory) }
-    Write-CheckProgress -Path $progressPath -RunId $runId -Completed 0 -Total $rows.Count
+    $checkTotal = $rows.Count - $reusable.Count
+    $checkedCount = 0
+    Write-CheckProgress -Path $progressPath -RunId $runId -Completed 0 -Total $checkTotal
 
     $results = [System.Collections.Generic.List[object]]::new()
     $addressCache = @{}
@@ -131,10 +204,13 @@ try {
     $consecutiveTransientFailures = 0
     $geocoderCircuitOpen = $false
     foreach ($fields in $rows) {
-        if ($results.Count -gt 0) {
-            Write-CheckProgress -Path $progressPath -RunId $runId -Completed $results.Count -Total $rows.Count
-        }
         $csvRecordNumber++
+        if ($reusable.ContainsKey($csvRecordNumber)) {
+            $results.Add($reusable[$csvRecordNumber])
+            continue
+        }
+        Write-CheckProgress -Path $progressPath -RunId $runId -Completed $checkedCount -Total $checkTotal
+        $checkedCount++
 
         $result = [ordered]@{
             CsvRecordNumber = $csvRecordNumber
@@ -210,7 +286,7 @@ try {
         $results.Add([pscustomobject]$result)
     }
 
-    Write-CheckProgress -Path $progressPath -RunId $runId -Completed $results.Count -Total $rows.Count
+    Write-CheckProgress -Path $progressPath -RunId $runId -Completed $checkedCount -Total $checkTotal
 
     $validCount = @($results | Where-Object Status -eq 'valid').Count
     $geocoderErrorCount = @($results | Where-Object Status -eq 'geocoder_error').Count
@@ -222,6 +298,7 @@ try {
     $report = [ordered]@{
         CreatedAtUtc = [DateTime]::UtcNow.ToString('o')
         InputSha256 = $inputSha256
+        PreviousReviewFingerprint = $previousReviewFingerprint
         TotalRecords = $results.Count
         Valid = $validCount
         Problems = $problemCount
@@ -232,7 +309,14 @@ try {
 
     [void][System.IO.Directory]::CreateDirectory($reportDirectory)
     $reportJson = $report | ConvertTo-Json -Depth 6
-    [System.IO.File]::WriteAllText($reportPath, $reportJson, [System.Text.UTF8Encoding]::new($false))
+    $temporaryReportPath = "$reportPath.$([guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [System.IO.File]::WriteAllText($temporaryReportPath, $reportJson, [System.Text.UTF8Encoding]::new($false))
+        [System.IO.File]::Move($temporaryReportPath, $reportPath, $true)
+    }
+    finally {
+        if ([System.IO.File]::Exists($temporaryReportPath)) { [System.IO.File]::Delete($temporaryReportPath) }
+    }
     [Console]::Out.WriteLine('Address check completed: {0} records, {1} valid, {2} problems, {3} geocoder errors.', $results.Count, $validCount, $problemCount, $geocoderErrorCount)
 
     if ($geocoderErrorCount -gt 0) {

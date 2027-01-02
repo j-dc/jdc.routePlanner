@@ -54,14 +54,14 @@ export function emptyManualInput(): ManualInputState {
       [searched]="state.searched" [results]="state.results" [chooseDisabled]="!productValid" [blockedReason]="blockedReason"
       (search)="search()" (choose)="choose($event)"></app-photon-search>
     <p class="manual-missing" *ngIf="state.error" role="alert">{{ state.error }}</p>
-    <p class="manual-missing" *ngIf="!productValid" role="alert">Geef een productnaam en een geheel positief aantal op.</p>
+    <p class="manual-missing" *ngIf="!productValid" role="alert">Geef een geheel positief aantal op; zonder productnaam is het aantal 1.</p>
 
     <p class="mapping-note" *ngIf="!state.entries.length">Nog geen adressen toegevoegd.</p>
     <ol class="manual-list" *ngIf="state.entries.length" aria-label="Ingegeven adressen">
       <li *ngFor="let entry of state.entries; let index = index">
         <div>
           <strong>{{ entry.location.street }} {{ entry.location.houseNumber }}, {{ entry.location.postcode }} {{ entry.location.municipality }}</strong>
-          <p>{{ entry.name ? entry.name + ' · ' : '' }}{{ entry.product }}: {{ entry.quantity }}</p>
+          <p *ngIf="entry.name || entry.product">{{ entry.name }}{{ entry.name && entry.product ? ' · ' : '' }}{{ entry.product ? entry.product + ': ' + entry.quantity : '' }}</p>
         </div>
         <button class="back-button" type="button" (click)="remove(index)" [disabled]="disabled"
           [attr.aria-label]="'Verwijder adres ' + (index + 1)">Verwijder</button>
@@ -78,7 +78,8 @@ export class ManualEntryComponent {
 
   get productValid(): boolean {
     const quantity = this.state.quantity;
-    return !!this.state.product.trim() && Number.isInteger(quantity) && quantity! >= 1 && quantity! <= 2147483647;
+    return Number.isInteger(quantity) && quantity! >= 1 && quantity! <= 2147483647 &&
+      (!!this.state.product.trim() || quantity === 1);
   }
 
   complete(location: FoundLocation): boolean {

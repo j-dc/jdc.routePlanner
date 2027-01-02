@@ -47,9 +47,11 @@ contract: `version`, `routes`, `locations`, `deliveries`.
 The first location is the depot (`csvRecordNumber: null`);
 each other location and delivery must occur exactly once in the trips, indexed
 by `matrixIndex`. Delivery text fields are strings, and each delivery contains
-four product/quantity pairs. Quantities are non-negative integers; a positive
-quantity requires a product name, and every delivery must contain at least one
-product. Each route stop has a `deliveryCount` of one: product quantities do not
+one or more product/quantity pairs. Quantities are non-negative integers; a positive
+quantity requires a product name, except for the first pair with a blank name
+and quantity one, which represents an address without a product. This default
+is not included in the product total or displayed as a product.
+Each route stop has a `deliveryCount` of one: product quantities do not
 affect route capacity. The worker reads
 `<output root>/<version>/route-maps/manifest.json` and each driver's PNG,
 verifying their hashes against the current snapshot before generating PDFs.

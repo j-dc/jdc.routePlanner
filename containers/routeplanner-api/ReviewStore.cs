@@ -239,6 +239,7 @@ public sealed class ReviewStore
         var csvAddresses = ReadCsvAddresses(_inputCsvPath);
         ValidateReport(report, csvAddresses);
 
+        ReviewDocument? previousReview = null;
         if (File.Exists(_reviewPath))
         {
             var existingBytes = await File.ReadAllBytesAsync(_reviewPath, cancellationToken);
@@ -257,6 +258,9 @@ public sealed class ReviewStore
                 return existing;
             }
 
+            if (existing is not null && report.PreviousReviewFingerprint is not null &&
+                string.Equals(existing.SourceFingerprint, report.PreviousReviewFingerprint, StringComparison.OrdinalIgnoreCase))
+                previousReview = existing;
             Directory.CreateDirectory(_archiveDirectory);
             var archiveName = $"{Path.GetFileNameWithoutExtension(_reviewPath)}-{DateTimeOffset.UtcNow:yyyyMMddTHHmmssfffZ}-{Guid.NewGuid():N}.json";
             File.Move(_reviewPath, Path.Combine(_archiveDirectory, archiveName));
@@ -264,6 +268,18 @@ public sealed class ReviewStore
 
         var now = DateTimeOffset.UtcNow;
         var records = report.Results.Select(result => CreateReviewRecord(result, csvAddresses[result.CsvRecordNumber])).ToList();
+        if (previousReview is not null)
+        {
+            var oldRecords = previousReview.Records.ToDictionary(record => record.CsvRecordNumber);
+            var used = new HashSet<int>();
+            for (var index = 0; index < records.Count; index++)
+            {
+                var previousNumber = report.Results[index].PreviousCsvRecordNumber;
+                if (previousNumber is int number && used.Add(number) &&
+                    oldRecords.TryGetValue(number, out var oldRecord) && oldRecord.Address == records[index].Address)
+                    records[index] = oldRecord with { CsvRecordNumber = records[index].CsvRecordNumber };
+            }
+        }
         var selections = await ManualInput.ReadSelectionsAsync(ManualInput.SelectionsPath(_reviewPath), cancellationToken);
         if (selections is not null && string.Equals(selections.InputSha256,
             Convert.ToHexString(SHA256.HashData(inputBytes)), StringComparison.OrdinalIgnoreCase))

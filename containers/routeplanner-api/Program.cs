@@ -61,6 +61,7 @@ builder.Services.AddSingleton(new HttpClient { Timeout = TimeSpan.FromSeconds(15
 var app = builder.Build();
 app.UseRouting();
 app.UseCors("routeplanner-ui");
+var productSets = new ProductSetStore(reviewPath, outputDirectory);
 var versionGates = new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.Ordinal);
 app.Use(async (context, next) =>
 {
@@ -144,7 +145,7 @@ async Task<RouteCalculationInput> GetRouteInputAsync(string version, Cancellatio
     var count = GetDriverCount(settings, input.Locations.Count - 1);
     var serviceSeconds = GetServiceSeconds(settings);
     var capacity = GetNonNegativeSetting(settings, "Capacity", 60, false);
-    var reloadSeconds = GetNonNegativeSetting(settings, "reloadSeconds", 10, true);
+    var reloadSeconds = GetNonNegativeSetting(settings, "reloadSeconds", 600, true);
     var maxDifferenceMinutes = GetNonNegativeSetting(settings, "maxDifferenceMinutes", 30, true);
     var (inputHash, counts) = await InputCsvStore.ReadDeliveryCountsAsync(
         InputCsvStore.InputPath(inputCsvPath, version), cancellationToken);
@@ -346,6 +347,152 @@ app.MapDelete("/api/versions/{version}/settings/{key}", async (string version, s
 });
 
 app.MapGet("/api/versions", () => Results.Ok(InputCsvStore.ListVersions(inputCsvPath)));
+app.MapGet("/api/product-sets", async (CancellationToken cancellationToken) =>
+{
+    try { return Results.Ok(await productSets.ListAsync(cancellationToken)); }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+    {
+        app.Logger.LogWarning("Productensets konden niet worden gelezen ({ErrorType}).", exception.GetType().Name);
+        return Results.Problem("De productensets konden niet worden gelezen.", statusCode: 503);
+    }
+});
+app.MapGet("/api/product-sets/{id}", async (string id, CancellationToken cancellationToken) =>
+{
+    try
+    {
+        var set = (await productSets.ListAsync(cancellationToken)).SingleOrDefault(item => item.Id == id);
+        return set is null ? Results.NotFound() : Results.Ok(set);
+    }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+    {
+        app.Logger.LogWarning("Productenset kon niet worden gelezen ({ErrorType}).", exception.GetType().Name);
+        return Results.Problem("De productenset kon niet worden gelezen.", statusCode: 503);
+    }
+});
+app.MapPost("/api/product-sets", async (SaveProductSetRequest request, HttpRequest httpRequest, CancellationToken cancellationToken) =>
+{
+    if (!HasAllowedJsonOrigin(httpRequest)) return Results.Problem("Invalid request origin or content type.", statusCode: 403);
+    try
+    {
+        var saved = await productSets.SaveAsync(null, request, cancellationToken);
+        return Results.Created($"/api/product-sets/{saved.Id}", saved);
+    }
+    catch (InvalidDataException exception) { return Results.Problem(exception.Message, statusCode: 400); }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+    {
+        app.Logger.LogWarning("Productenset kon niet worden opgeslagen ({ErrorType}).", exception.GetType().Name);
+        return Results.Problem("De productenset kon niet worden opgeslagen.", statusCode: 500);
+    }
+});
+app.MapPut("/api/product-sets/{id}", async (string id, SaveProductSetRequest request, HttpRequest httpRequest, CancellationToken cancellationToken) =>
+{
+    if (!HasAllowedJsonOrigin(httpRequest)) return Results.Problem("Invalid request origin or content type.", statusCode: 403);
+    try { return Results.Ok(await productSets.SaveAsync(id, request, cancellationToken)); }
+    catch (FileNotFoundException) { return Results.NotFound(); }
+    catch (InvalidDataException exception) { return Results.Problem(exception.Message, statusCode: 400); }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+    {
+        app.Logger.LogWarning("Productenset kon niet worden opgeslagen ({ErrorType}).", exception.GetType().Name);
+        return Results.Problem("De productenset kon niet worden opgeslagen.", statusCode: 500);
+    }
+});
+app.MapDelete("/api/product-sets/{id}", async (string id, HttpRequest httpRequest, CancellationToken cancellationToken) =>
+{
+    if (!HasAllowedJsonOrigin(httpRequest)) return Results.Problem("Invalid request origin or content type.", statusCode: 403);
+    try { await productSets.DeleteAsync(id, cancellationToken); return Results.NoContent(); }
+    catch (FileNotFoundException) { return Results.NotFound(); }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+    {
+        app.Logger.LogWarning("Productenset kon niet worden verwijderd ({ErrorType}).", exception.GetType().Name);
+        return Results.Problem("De productenset kon niet worden verwijderd.", statusCode: 500);
+    }
+});
+app.MapGet("/api/versions/{version}/product-set", async (string version, CancellationToken cancellationToken) =>
+{
+    if (!InputCsvStore.VersionExists(inputCsvPath, version)) return Results.NotFound();
+    try
+    {
+        var snapshot = await productSets.ReadSnapshotAsync(version, cancellationToken);
+        return snapshot is null ? Results.NoContent() : Results.Ok(snapshot);
+    }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+    {
+        app.Logger.LogWarning("Productenset van planning kon niet worden gelezen ({ErrorType}).", exception.GetType().Name);
+        return Results.Problem("De productenset van de planning kon niet worden gelezen.", statusCode: 503);
+    }
+});
+app.MapPut("/api/versions/{version}/product-set", async (string version, SelectProductSetRequest request, HttpRequest httpRequest, HttpClient client, CancellationToken cancellationToken) =>
+{
+    if (!InputCsvStore.VersionExists(inputCsvPath, version)) return Results.NotFound();
+    if (!HasAllowedJsonOrigin(httpRequest)) return Results.Problem("Invalid request origin or content type.", statusCode: 403);
+    try
+    {
+        if (await VersionHasRunningTaskAsync(version, client, cancellationToken))
+            return Results.Problem("Deze planning wordt nog verwerkt.", statusCode: 409);
+        var deliveries = await InputCsvStore.ReadEditableDeliveriesAsync(InputCsvStore.InputPath(inputCsvPath, version), cancellationToken);
+        if (!string.Equals(deliveries.InputHash, request.InputHash, StringComparison.OrdinalIgnoreCase))
+            return Results.Problem("De leveringen zijn intussen gewijzigd. Laad de planning opnieuw.", statusCode: 409);
+        var existing = deliveries.Deliveries.SelectMany(record => InputCsvStore.GetProducts(record.Delivery))
+            .Select(product => product.Product);
+        return Results.Ok(await productSets.SelectAsync(version, request.ProductSetId, existing, cancellationToken));
+    }
+    catch (VersionAlreadyExistsException) { return Results.Problem("Deze planning heeft al een productenset.", statusCode: 409); }
+    catch (InvalidDataException exception) { return Results.Problem(exception.Message, statusCode: 400); }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or HttpRequestException or TaskCanceledException)
+    {
+        app.Logger.LogWarning("Productenset kon niet worden gekozen ({ErrorType}).", exception.GetType().Name);
+        return Results.Problem("De productenset kon niet worden gekozen.", statusCode: 503);
+    }
+});
+app.MapPost("/api/versions/create-empty", async (
+    CreatePlanningRequest request, HttpRequest httpRequest, CancellationToken cancellationToken) =>
+{
+    if (!HasAllowedJsonOrigin(httpRequest))
+        return Results.Problem("Invalid request origin or content type.", statusCode: StatusCodes.Status403Forbidden);
+    try
+    {
+        if (!(await productSets.ListAsync(cancellationToken)).Any(set => set.Id == request.ProductSetId))
+            return Results.Problem("Kies een bestaande productenset.", statusCode: 400);
+        var name = request.Name ?? string.Empty;
+        var gate = versionGates.GetOrAdd(name, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            var version = await InputCsvStore.CreateEmptyAsync(
+                inputCsvPath, outputDirectory, reviewPath, name, cancellationToken);
+            try { await productSets.SelectAsync(version, request.ProductSetId, [], cancellationToken); }
+            catch
+            {
+                File.Delete(InputCsvStore.InputPath(inputCsvPath, version));
+                var directory = OutputPaths.VersionDirectory(outputDirectory, version);
+                if (Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any()) Directory.Delete(directory);
+                throw;
+            }
+            return Results.Created($"/api/versions/{Uri.EscapeDataString(version)}", new CreatePlanningResponse(version));
+        }
+        finally { gate.Release(); }
+    }
+    catch (VersionAlreadyExistsException)
+    {
+        return Results.Problem("Deze versienaam of bijbehorende uitvoer bestaat al. Kies een andere naam.", statusCode: StatusCodes.Status409Conflict);
+    }
+    catch (InvalidDataException exception)
+    {
+        return Results.Problem(exception.Message, statusCode: StatusCodes.Status400BadRequest);
+    }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+    {
+        return Results.Problem("De planning kon niet worden opgeslagen.", statusCode: StatusCodes.Status500InternalServerError);
+    }
+})
+.WithName("CreateEmptyPlanning")
+.WithSummary("Maak een routeplanning zonder leveringen")
+.Produces<CreatePlanningResponse>(StatusCodes.Status201Created)
+.ProducesProblem(StatusCodes.Status400BadRequest)
+.ProducesProblem(StatusCodes.Status403Forbidden)
+.ProducesProblem(StatusCodes.Status409Conflict)
+.ProducesProblem(StatusCodes.Status500InternalServerError);
+
 app.MapGet("/api/versions/{version}", (string version) =>
     InputCsvStore.VersionExists(inputCsvPath, version)
         ? Results.Ok(new { id = version })
@@ -393,8 +540,24 @@ app.MapPut("/api/versions/{version}/deliveries", async (
     {
         if (await VersionHasRunningTaskAsync(version, client, cancellationToken))
             return Results.Problem("Deze planning wordt nog verwerkt en kan nu niet worden aangepast.", statusCode: StatusCodes.Status409Conflict);
+        var productSet = await productSets.ReadSnapshotAsync(version, cancellationToken);
+        if (productSet is not null && request.Deliveries is not null)
+        {
+            var allowed = new HashSet<string>(productSet.Products, StringComparer.OrdinalIgnoreCase);
+            if (request.Deliveries.Where(delivery => delivery is not null)
+                .SelectMany(InputCsvStore.GetProducts)
+                .Any(product => product is not null && !string.IsNullOrWhiteSpace(product.Product) && !allowed.Contains(product.Product.Trim())))
+                return Results.Problem("Een product komt niet voor in de productenset van deze planning.", statusCode: 400);
+        }
+        var reusePath = GetVersionFilePath(version, "address-check-reuse.json");
+        var reuse = await AddressCheckReuse.PrepareAsync(
+            InputCsvStore.InputPath(inputCsvPath, version), GetVersionFilePath(version, "address-check.json"),
+            reusePath, request, cancellationToken);
+        if (reuse is not null && string.Equals(reuse.SourceInputSha256, request.InputHash, StringComparison.OrdinalIgnoreCase))
+            await GetReviewStore(version)!.GetAsync(cancellationToken);
         var updated = await InputCsvStore.ReplaceDeliveriesAsync(
-            inputCsvPath, version, request, cancellationToken);
+            inputCsvPath, version, request, cancellationToken,
+            reuse is null ? null : (hash, token) => AddressCheckReuse.WriteAsync(reusePath, reuse with { InputSha256 = hash }, token));
         return Results.Ok(updated);
     }
     catch (StaleInputException)
@@ -437,9 +600,9 @@ app.MapGet("/api/versions/{version}/summary", async (string version, Cancellatio
     {
         if (!File.Exists(GetVersionFilePath(version, "address-check.json")))
         {
-            var (_, deliveries) = await InputCsvStore.ReadDeliveriesAsync(
+            var deliveries = await InputCsvStore.ReadEditableDeliveriesAsync(
                 InputCsvStore.InputPath(inputCsvPath, version), cancellationToken);
-            return Results.Ok(new PlanningSummaryResponse(version, deliveries.Count, false, null, null, null));
+            return Results.Ok(new PlanningSummaryResponse(version, deliveries.Deliveries.Count, false, null, null, null));
         }
         var review = await store.GetAsync(cancellationToken);
         return Results.Ok(new PlanningSummaryResponse(version, review.TotalRecords, true,
@@ -877,6 +1040,19 @@ app.MapPost("/api/versions/{version}/address-check", async (string version, Http
     }
     try
     {
+        var deliveries = await InputCsvStore.ReadEditableDeliveriesAsync(
+            InputCsvStore.InputPath(inputCsvPath, version), cancellationToken);
+        if (deliveries.Deliveries.Count == 0)
+            return Results.Problem("Voeg eerst minstens één adres toe.", statusCode: 409);
+        var currentReportPath = GetVersionFilePath(version, "address-check.json");
+        if (File.Exists(currentReportPath))
+        {
+            var report = JsonSerializer.Deserialize<AddressCheckReport>(
+                await File.ReadAllBytesAsync(currentReportPath, cancellationToken), new JsonSerializerOptions(JsonSerializerDefaults.Web))
+                ?? throw new InvalidDataException("Het adrescontrolerapport is ongeldig.");
+            if (string.Equals(report.InputSha256, deliveries.InputHash, StringComparison.OrdinalIgnoreCase))
+                await GetReviewStore(version)!.GetAsync(cancellationToken);
+        }
         using var photonResponse = await client.GetAsync(photonStatusUrl, cancellationToken);
         if (!photonResponse.IsSuccessStatusCode) return Results.Problem("De lokale geocoder is nog niet beschikbaar.", statusCode: 503);
         using var response = await client.PostAsync(new Uri(new Uri(brokerUrl), $"start/{Uri.EscapeDataString(version)}"), null, cancellationToken);
@@ -885,9 +1061,13 @@ app.MapPost("/api/versions/{version}/address-check", async (string version, Http
         if (!response.IsSuccessStatusCode) return Results.Problem("De adrescontrole kon niet worden gestart.", statusCode: 503);
         return Results.Accepted($"/api/versions/{Uri.EscapeDataString(version)}/address-check", new AddressCheckStatus("running"));
     }
-    catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
+    catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException)
     {
         return Results.Problem("De lokale geocoder of adrescontrole is niet beschikbaar.", statusCode: 503);
+    }
+    catch (Exception exception) when (exception is JsonException or InvalidDataException)
+    {
+        return Results.Problem("Het adrescontrolerapport of de beoordeling is ongeldig.", statusCode: 409);
     }
 });
 

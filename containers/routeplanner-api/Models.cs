@@ -9,8 +9,24 @@ public sealed record AddressCheckProgress(string? RunId, int? Completed, int? To
 public sealed record PlanningSummaryResponse(
     string Id, int Deliveries, bool HasReview, int? Accepted, int? Pending, int? Unresolved);
 
+/// <summary>Name of a new, initially empty route planning.</summary>
+public sealed record CreatePlanningRequest(string? Name, string? ProductSetId);
+
+/// <summary>Identifier of the newly created route planning.</summary>
+public sealed record CreatePlanningResponse(string Id);
+
+/// <summary>Producten in een herbruikbare set.</summary>
+public sealed record ProductSetResponse(string Id, string Name, string[] Products);
+
+/// <summary>Naam en producten van een productenset.</summary>
+public sealed record SaveProductSetRequest(string? Name, string[]? Products);
+
+/// <summary>Keuze van een productenset voor een bestaande planning.</summary>
+public sealed record SelectProductSetRequest(string? ProductSetId, string? InputHash);
+
 public sealed record DeliveryInputRequest
 {
+    public int? CsvRecordNumber { get; init; }
     public string Name { get; init; } = string.Empty;
     public string Street { get; init; } = string.Empty;
     public string HouseNumber { get; init; } = string.Empty;
@@ -24,6 +40,7 @@ public sealed record DeliveryInputRequest
     public int Quantity3 { get; init; }
     public string Product4 { get; init; } = string.Empty;
     public int Quantity4 { get; init; }
+    public ProductQuantity[]? Products { get; init; }
 }
 
 public sealed record ProductQuantity(string Product, int Quantity);
@@ -48,12 +65,14 @@ public sealed record AddressCheckReport
     public DateTimeOffset CreatedAtUtc { get; init; }
     public string? InputSha256 { get; init; }
     public int TotalRecords { get; init; }
+    public string? PreviousReviewFingerprint { get; init; }
     public List<AddressCheckResult> Results { get; init; } = [];
 }
 
 public sealed record AddressCheckResult
 {
     public int CsvRecordNumber { get; init; }
+    public int? PreviousCsvRecordNumber { get; init; }
     public ReviewAddress? Address { get; init; }
     public string Status { get; init; } = string.Empty;
     public string Reason { get; init; } = string.Empty;

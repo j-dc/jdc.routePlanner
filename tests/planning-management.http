@@ -1,5 +1,52 @@
 @api = https://routing-api.localtest.me
 @version = Voorbeeldplanning
+@productSetId = vervang-door-id
+@inputHash = vervang-door-inputhash
+
+### Maak een productenset aan (gebruik het teruggegeven id hieronder)
+POST {{api}}/api/product-sets
+Content-Type: application/json
+
+{"name":"Voorbeeldproducten","products":["Brood","Fruit"]}
+
+### Bekijk de productensets
+GET {{api}}/api/product-sets
+
+### Bekijk één productenset
+GET {{api}}/api/product-sets/{{productSetId}}
+
+### Wijzig een productenset; bestaande planningen behouden hun kopie
+PUT {{api}}/api/product-sets/{{productSetId}}
+Content-Type: application/json
+
+{"name":"Voorbeeldproducten","products":["Brood","Fruit","Kaas"]}
+
+### Maak een lege planning aan met een productenset
+POST {{api}}/api/versions/create-empty
+Content-Type: application/json
+
+{"name":"Voorbeeldplanning","productSetId":"{{productSetId}}"}
+
+### Ongeldige naam wordt geweigerd
+POST {{api}}/api/versions/create-empty
+Content-Type: application/json
+
+{"name":"../ongeldig","productSetId":"{{productSetId}}"}
+
+### Bekijk de kopie van een productenset voor een planning
+GET {{api}}/api/versions/{{version}}/product-set
+
+### Koppel een productenset aan een oude planning zonder set
+PUT {{api}}/api/versions/{{version}}/product-set
+Content-Type: application/json
+
+{"productSetId":"{{productSetId}}","inputHash":"{{inputHash}}"}
+
+### Verwijder een productenset; bestaande planningen behouden hun kopie
+DELETE {{api}}/api/product-sets/{{productSetId}}
+Content-Type: application/json
+
+{}
 
 ### Overzicht van een bestaande planning
 GET {{api}}/api/versions/{{version}}/summary

@@ -81,7 +81,8 @@ public static class InputCsvStore
         parser.SetDelimiters(";");
         try
         {
-            if (parser.EndOfData || !TryGetSchema(parser.ReadFields() ?? [], out var legacy))
+            var headers = parser.EndOfData ? [] : parser.ReadFields() ?? [];
+            if (!TryGetSchema(headers, out var legacy))
                 throw new InvalidDataException("De invoer-CSV heeft een ongeldige kolomindeling.");
             var rows = new List<DeliveryCsvRow>();
             var recordNumber = 1;
@@ -89,7 +90,7 @@ public static class InputCsvStore
             {
                 var fields = parser.ReadFields();
                 recordNumber++;
-                if (fields is null || fields.Length != (legacy ? LegacyHeaders.Length : ExpectedHeaders.Length))
+                if (fields is null || fields.Length != headers.Length)
                     throw new InvalidDataException($"CSV-record {recordNumber} heeft een ongeldig aantal kolommen.");
                 var delivery = ParseDelivery(fields, recordNumber, legacy);
                 rows.Add(new DeliveryCsvRow(recordNumber, delivery.Name, delivery.Street, delivery.HouseNumber,
@@ -120,7 +121,8 @@ public static class InputCsvStore
         parser.SetDelimiters(";");
         try
         {
-            if (parser.EndOfData || !TryGetSchema(parser.ReadFields() ?? [], out var legacy))
+            var headers = parser.EndOfData ? [] : parser.ReadFields() ?? [];
+            if (!TryGetSchema(headers, out var legacy))
                 throw new InvalidDataException("De invoer-CSV heeft een ongeldige kolomindeling.");
             var deliveries = new List<DeliveryInputRecord>();
             var recordNumber = 1;
@@ -128,11 +130,10 @@ public static class InputCsvStore
             {
                 var fields = parser.ReadFields();
                 recordNumber++;
-                if (fields is null || fields.Length != (legacy ? LegacyHeaders.Length : ExpectedHeaders.Length))
+                if (fields is null || fields.Length != headers.Length)
                     throw new InvalidDataException($"CSV-record {recordNumber} heeft een ongeldig aantal kolommen.");
                 deliveries.Add(new DeliveryInputRecord(recordNumber, ParseDelivery(fields, recordNumber, legacy)));
             }
-            if (deliveries.Count == 0) throw new InvalidDataException("De invoer-CSV bevat geen leveringen.");
             return new DeliveryListResponse(Convert.ToHexString(SHA256.HashData(bytes)), deliveries);
         }
         catch (MalformedLineException)
@@ -142,14 +143,17 @@ public static class InputCsvStore
     }
 
     public static async Task<DeliveryListResponse> ReplaceDeliveriesAsync(
-        string inputPath, string version, ReplaceDeliveriesRequest request, CancellationToken cancellationToken)
+        string inputPath, string version, ReplaceDeliveriesRequest request, CancellationToken cancellationToken,
+        Func<string, CancellationToken, Task>? beforeReplace = null)
     {
         if (!IsVersion(version) || !VersionExists(inputPath, version))
             throw new FileNotFoundException("De routeplanning bestaat niet.");
         if (request.Deliveries is null || request.Deliveries.Count == 0)
             throw new InvalidDataException("Een planning moet minstens één levering bevatten.");
 
-        var csv = new StringBuilder().AppendJoin(';', ExpectedHeaders).Append("\r\n");
+        var productCount = Math.Max(4, request.Deliveries.Where(delivery => delivery is not null)
+            .Select(delivery => GetProducts(delivery).Length).DefaultIfEmpty(0).Max());
+        var csv = new StringBuilder().AppendJoin(';', GetHeaders(productCount)).Append("\r\n");
         foreach (var (delivery, index) in request.Deliveries.Select((delivery, index) => (delivery, index)))
         {
             if (delivery is null)
@@ -157,18 +161,24 @@ public static class InputCsvStore
             var addressFields = new[] { delivery.Street, delivery.HouseNumber, delivery.Postcode, delivery.Municipality };
             if (addressFields.Any(string.IsNullOrWhiteSpace))
                 throw new InvalidDataException($"Levering {index + 1} mist een verplicht adresveld.");
-            if (GetProducts(delivery).Any(product => product.Product is null))
+            if (GetProducts(delivery).Any(product => product is null || product.Product is null))
                 throw new InvalidDataException($"Levering {index + 1} bevat een ongeldig productveld.");
-            var products = GetProducts(delivery);
-            ValidateProducts(products, index + 1);
-            var fields = new[]
+            if (delivery.Products is { } supplied)
             {
-                delivery.Name, delivery.Street, delivery.HouseNumber, delivery.Postcode, delivery.Municipality,
-                delivery.Product1, delivery.Quantity1.ToString(CultureInfo.InvariantCulture),
-                delivery.Product2, delivery.Quantity2.ToString(CultureInfo.InvariantCulture),
-                delivery.Product3, delivery.Quantity3.ToString(CultureInfo.InvariantCulture),
-                delivery.Product4, delivery.Quantity4.ToString(CultureInfo.InvariantCulture)
-            };
+                ProductQuantity[] oldFields =
+                [
+                    new(delivery.Product1, delivery.Quantity1), new(delivery.Product2, delivery.Quantity2),
+                    new(delivery.Product3, delivery.Quantity3), new(delivery.Product4, delivery.Quantity4)
+                ];
+                if (oldFields.Any(product => !string.IsNullOrEmpty(product.Product) || product.Quantity != 0) &&
+                    oldFields.Where((product, productIndex) =>
+                        product != (productIndex < supplied.Length ? supplied[productIndex] : new ProductQuantity("", 0))).Any())
+                    throw new InvalidDataException($"Levering {index + 1} bevat tegenstrijdige productgegevens. Laad de planning opnieuw.");
+            }
+            var normalizedDelivery = NormalizeEmptyProducts(delivery);
+            var products = GetProducts(normalizedDelivery);
+            ValidateProducts(products, index + 1);
+            var fields = GetFields(normalizedDelivery, productCount);
             if (fields.Any(field => field is null))
                 throw new InvalidDataException($"Levering {index + 1} bevat een ongeldig leeg veld.");
             csv.AppendJoin(';', fields.Select(EscapeCsvField)).Append("\r\n");
@@ -186,12 +196,21 @@ public static class InputCsvStore
             var currentHash = Convert.ToHexString(SHA256.HashData(currentBytes));
             if (!string.Equals(currentHash, request.InputHash, StringComparison.OrdinalIgnoreCase))
                 throw new StaleInputException();
+            if (request.Deliveries.Any(delivery => delivery.Products is null))
+            {
+                var existing = await ReadEditableDeliveriesAsync(path, cancellationToken);
+                if (existing.Deliveries.Any(record => GetProducts(record.Delivery).Skip(4)
+                    .Any(product => !string.IsNullOrWhiteSpace(product.Product) || product.Quantity != 0)))
+                    throw new InvalidDataException("Deze planning bevat extra producten. Gebruik een bijgewerkte toepassing om gegevensverlies te voorkomen.");
+            }
 
             var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
             var temporaryPath = Path.Combine(directory, $".input-{Guid.NewGuid():N}.tmp");
             try
             {
                 await File.WriteAllBytesAsync(temporaryPath, bytes, cancellationToken);
+                if (beforeReplace is not null)
+                    await beforeReplace(Convert.ToHexString(SHA256.HashData(bytes)), cancellationToken);
                 File.Move(temporaryPath, path, overwrite: true);
             }
             finally
@@ -212,12 +231,14 @@ public static class InputCsvStore
     public static bool TryGetSchema(string[] headers, out bool legacy)
     {
         legacy = LegacyHeaders.SequenceEqual(headers, StringComparer.Ordinal);
-        return legacy || ExpectedHeaders.SequenceEqual(headers, StringComparer.Ordinal);
+        if (legacy) return true;
+        if (headers.Length < ExpectedHeaders.Length || (headers.Length - 5) % 2 != 0) return false;
+        return GetHeaders((headers.Length - 5) / 2).SequenceEqual(headers, StringComparer.Ordinal);
     }
 
     public static (int Street, int HouseNumber, int Postcode, int Municipality) GetAddressColumnIndexes(string[] headers)
     {
-        if (ExpectedHeaders.SequenceEqual(headers, StringComparer.Ordinal)) return (1, 2, 3, 4);
+        if (TryGetSchema(headers, out var legacy) && !legacy) return (1, 2, 3, 4);
         if (LegacyHeaders.SequenceEqual(headers, StringComparer.Ordinal)) return (2, 3, 4, 5);
         throw new InvalidDataException("De invoer-CSV heeft een ongeldige kolomindeling.");
     }
@@ -239,6 +260,9 @@ public static class InputCsvStore
             };
         }
 
+        var products = Enumerable.Range(0, (fields.Length - 5) / 2)
+            .Select(index => new ProductQuantity(fields[5 + 2 * index], ParseProductQuantity(fields[6 + 2 * index], recordNumber)))
+            .ToArray();
         var delivery = new DeliveryInputRequest
         {
             Name = fields[0],
@@ -246,23 +270,28 @@ public static class InputCsvStore
             HouseNumber = fields[2],
             Postcode = fields[3],
             Municipality = fields[4],
-            Product1 = fields[5],
-            Quantity1 = ParseProductQuantity(fields[6], recordNumber),
-            Product2 = fields[7],
-            Quantity2 = ParseProductQuantity(fields[8], recordNumber),
-            Product3 = fields[9],
-            Quantity3 = ParseProductQuantity(fields[10], recordNumber),
-            Product4 = fields[11],
-            Quantity4 = ParseProductQuantity(fields[12], recordNumber)
+            Product1 = products[0].Product, Quantity1 = products[0].Quantity,
+            Product2 = products[1].Product, Quantity2 = products[1].Quantity,
+            Product3 = products[2].Product, Quantity3 = products[2].Quantity,
+            Product4 = products[3].Product, Quantity4 = products[3].Quantity,
+            Products = products.Length > 4 ? products : null
         };
         if (new[] { delivery.Street, delivery.HouseNumber, delivery.Postcode, delivery.Municipality }
             .Any(string.IsNullOrWhiteSpace))
             throw new InvalidDataException($"CSV-record {recordNumber} mist een verplicht adresveld.");
-        ValidateProducts(GetProducts(delivery), recordNumber);
-        return delivery;
+        var normalizedDelivery = NormalizeEmptyProducts(delivery);
+        ValidateProducts(GetProducts(normalizedDelivery), recordNumber);
+        return normalizedDelivery;
     }
 
-    private static ProductQuantity[] GetProducts(DeliveryInputRequest delivery) =>
+    private static DeliveryInputRequest NormalizeEmptyProducts(DeliveryInputRequest delivery) =>
+        GetProducts(delivery).All(product => string.IsNullOrWhiteSpace(product.Product) && product.Quantity == 0)
+            ? delivery.Products is null
+                ? delivery with { Quantity1 = 1 }
+                : delivery with { Quantity1 = 1, Products = [new ProductQuantity("", 1), .. delivery.Products.Skip(1)] }
+            : delivery;
+
+    public static ProductQuantity[] GetProducts(DeliveryInputRequest delivery) => delivery.Products ??
     [
         new(delivery.Product1, delivery.Quantity1),
         new(delivery.Product2, delivery.Quantity2),
@@ -270,22 +299,42 @@ public static class InputCsvStore
         new(delivery.Product4, delivery.Quantity4)
     ];
 
+    private static string[] GetHeaders(int productCount) =>
+        [.. ExpectedHeaders.Take(5), .. Enumerable.Range(1, productCount).SelectMany(index => new[] { $"product{index}", $"aantal{index}" })];
+
+    private static string[] GetFields(DeliveryInputRequest delivery, int productCount)
+    {
+        var products = GetProducts(delivery);
+        return [delivery.Name, delivery.Street, delivery.HouseNumber, delivery.Postcode, delivery.Municipality,
+            .. Enumerable.Range(0, productCount).SelectMany(index => index < products.Length
+                ? new[] { products[index].Product, products[index].Quantity.ToString(CultureInfo.InvariantCulture) }
+                : new[] { "", "0" })];
+    }
+
     private static void ValidateProducts(ProductQuantity[] products, int recordNumber)
     {
         long total = 0;
-        foreach (var (product, quantity) in products)
+        long namedTotal = 0;
+        var hasNamedProduct = false;
+        foreach (var (item, index) in products.Select((item, index) => (item, index)))
         {
+            var (product, quantity) = item;
             if (quantity < 0)
                 throw new InvalidDataException($"Levering {recordNumber} bevat een ongeldig negatief productaantal.");
             if (product is null)
                 throw new InvalidDataException($"Levering {recordNumber} bevat een ongeldig productveld.");
-            if (quantity > 0 && string.IsNullOrWhiteSpace(product))
+            if (quantity > 0 && string.IsNullOrWhiteSpace(product) && !(index == 0 && quantity == 1))
                 throw new InvalidDataException($"Levering {recordNumber} heeft een productaantal zonder productnaam.");
             if (product.Length > 300 || product.Any(char.IsControl))
                 throw new InvalidDataException($"Levering {recordNumber} bevat een ongeldige productnaam.");
             total += quantity;
+            if (!string.IsNullOrWhiteSpace(product))
+            {
+                hasNamedProduct = true;
+                namedTotal += quantity;
+            }
         }
-        if (total < 1)
+        if (total < 1 || (hasNamedProduct && namedTotal < 1))
             throw new InvalidDataException($"Levering {recordNumber} moet minstens één product bevatten.");
     }
 
@@ -304,8 +353,16 @@ public static class InputCsvStore
         return count;
     }
 
+    public static async Task<string> CreateEmptyAsync(
+        string inputPath, string outputDirectory, string reviewPath, string version, CancellationToken cancellationToken)
+    {
+        await using var input = new MemoryStream(Encoding.UTF8.GetBytes(string.Join(';', ExpectedHeaders) + "\r\n"));
+        return await SaveAsync(input, inputPath, outputDirectory, reviewPath, version, cancellationToken, allowEmpty: true);
+    }
+
     public static async Task<string> SaveAsync(
-        Stream input, string inputPath, string outputDirectory, string reviewPath, string version, CancellationToken cancellationToken)
+        Stream input, string inputPath, string outputDirectory, string reviewPath, string version,
+        CancellationToken cancellationToken, bool allowEmpty = false)
     {
         if (!IsNewVersionName(version))
             throw new InvalidDataException("Kies een geldige versienaam van maximaal 64 tekens: letters zonder accenten, cijfers, spaties, koppeltekens en underscores. Begin en eindig met een letter of cijfer; gereserveerde namen zijn niet toegestaan.");
@@ -338,10 +395,12 @@ public static class InputCsvStore
             TrimWhiteSpace = false
         };
         parser.SetDelimiters(";");
-        var normalizedCsv = new StringBuilder().AppendJoin(';', ExpectedHeaders).Append("\r\n");
+        var deliveries = new List<DeliveryInputRequest>();
+        var productCount = 4;
         try
         {
-            if (parser.EndOfData || !TryGetSchema(parser.ReadFields() ?? [], out var legacy))
+            var headers = parser.EndOfData ? [] : parser.ReadFields() ?? [];
+            if (!TryGetSchema(headers, out var legacy))
             {
                 throw new InvalidDataException("The input CSV header does not match the required schema.");
             }
@@ -350,23 +409,16 @@ public static class InputCsvStore
             {
                 recordNumber++;
                 var fields = parser.ReadFields();
-                if (fields is null || fields.Length != (legacy ? LegacyHeaders.Length : ExpectedHeaders.Length))
+                if (fields is null || fields.Length != headers.Length)
                 {
                     throw new InvalidDataException($"CSV record {recordNumber} has an incorrect number of fields.");
                 }
                 var delivery = ParseDelivery(fields, recordNumber, legacy);
-                var normalizedFields = new[]
-                {
-                    delivery.Name, delivery.Street, delivery.HouseNumber, delivery.Postcode, delivery.Municipality,
-                    delivery.Product1, delivery.Quantity1.ToString(CultureInfo.InvariantCulture),
-                    delivery.Product2, delivery.Quantity2.ToString(CultureInfo.InvariantCulture),
-                    delivery.Product3, delivery.Quantity3.ToString(CultureInfo.InvariantCulture),
-                    delivery.Product4, delivery.Quantity4.ToString(CultureInfo.InvariantCulture)
-                };
-                normalizedCsv.AppendJoin(';', normalizedFields.Select(EscapeCsvField)).Append("\r\n");
+                deliveries.Add(delivery);
+                productCount = Math.Max(productCount, GetProducts(delivery).Length);
             }
 
-            if (recordNumber == 1)
+            if (recordNumber == 1 && !allowEmpty)
             {
                 throw new InvalidDataException("The input CSV must contain at least one delivery.");
             }
@@ -375,6 +427,10 @@ public static class InputCsvStore
         {
             throw new InvalidDataException("The input CSV contains a malformed record.");
         }
+
+        var normalizedCsv = new StringBuilder().AppendJoin(';', GetHeaders(productCount)).Append("\r\n");
+        foreach (var delivery in deliveries)
+            normalizedCsv.AppendJoin(';', GetFields(delivery, productCount).Select(EscapeCsvField)).Append("\r\n");
 
         var directory = Path.GetDirectoryName(Path.GetFullPath(inputPath))!;
         var temporaryPath = Path.Combine(directory, $".input-{Guid.NewGuid():N}.tmp");

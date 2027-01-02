@@ -24,7 +24,9 @@ let delayGeometry = false;
 let geometryReady = false;
 let geometryStarts = 0;
 const responses = {
+  '/api/product-sets': [{ id: 'set-1', name: 'Test', products: [] }],
   '/api/versions': [version],
+  [`/api/versions/${versionPath}/product-set`]: { id: 'set-1', name: 'Test', products: [] },
   [`/api/versions/${versionPath}/address-check`]: { state: 'completed' },
   [`/api/versions/${versionPath}/review`]: { totalRecords: 2, pendingCount: 0, acceptedCount: 2, unresolvedCount: 0, readyForNextStep: true, records },
   [`/api/versions/${versionPath}/settings`]: { startLocation: { label: 'Testdepot', latitude: 50.9, longitude: 3.3 }, settings: { nmbDrivers: '2' } },

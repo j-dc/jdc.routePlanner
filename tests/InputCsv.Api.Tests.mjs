@@ -173,7 +173,12 @@ test('CSV upload creates distinct named versions and rejects invalid input', asy
   assert.equal((await upload(`${header}\nTest;Street;1;8500;Teststad;Brood;2147483647;;;;;;`)).status, 201);
   assert.equal((await upload(`${header}\nTest;Street;1;8500;Teststad;Brood;\u00852\u0085;;;;;;`)).status, 201);
   assert.equal((await upload(`${header}\nTest;Street;1;8500;Teststad;;2;;;;;;`)).status, 400);
-  assert.equal((await upload(`${header}\nTest;Street;1;8500;Teststad;;;;;;;0;`)).status, 400);
+  const noProducts = await upload(`${header}\nTest;Street;1;8500;Teststad;;;;;;;;`);
+  assert.equal(noProducts.status, 201);
+  assert.equal(await readFile(`/input/ritten-${(await noProducts.json()).id}.csv`, 'utf8'),
+    `${header}\r\nTest;Street;1;8500;Teststad;;1;;0;;0;;0\r\n`);
+  assert.equal((await upload(`${header}\nTest;Street;1;8500;Teststad;;1;;1;;;;`)).status, 400);
+  assert.equal((await upload(`${header}\nTest;Street;1;8500;Teststad;;1;Brood;0;;;;`)).status, 400);
   const legacy = await upload(`${legacyHeader}\r\nRit A;Oude naam;Oude straat;7;8500;Teststad;3;ja;Verwijderen;verwijderen;Klas`);
   assert.equal(legacy.status, 201);
   const legacyVersion = (await legacy.json()).id;
@@ -214,6 +219,92 @@ test('named versions reject unsafe or conflicting names and preserve existing ve
   const concurrent = await Promise.all([upload(csv, 'text/csv', 'Gelijktijdig'), upload(csv, 'text/csv', 'gelijktijdig')]);
   assert.deepEqual(concurrent.map(response => response.status).sort(), [201, 409]);
   assert.equal(await readFile(`/input/ritten-${name}.csv`, 'utf8'), csv);
+});
+
+test('a planning can be created with a name and product set and filled later', async () => {
+  const headers = { 'content-type': 'application/json' };
+  const set = await (await fetch(`${baseUrl}/api/product-sets`, {
+    method: 'POST', headers, body: JSON.stringify({ name: 'Leeg', products: [] })
+  })).json();
+  const create = (name, extraHeaders = {}) => fetch(`${baseUrl}/api/versions/create-empty`, {
+    method: 'POST', headers: { ...headers, ...extraHeaders }, body: JSON.stringify({ name, productSetId: set.id })
+  });
+  assert.equal((await create('../ongeldig')).status, 400);
+  assert.equal((await create('Verboden', { origin: 'https://elders.example' })).status, 403);
+  const created = await create('Lege planning');
+  assert.equal(created.status, 201);
+  assert.equal(created.headers.get('location'), '/api/versions/Lege%20planning');
+  assert.deepEqual(await created.json(), { id: 'Lege planning' });
+  assert.equal((await create('lege planning')).status, 409);
+  assert.equal((await upload(header + '\r\n')).status, 400);
+
+  const root = `${baseUrl}/api/versions/Lege%20planning`;
+  assert.ok((await (await fetch(`${baseUrl}/api/versions`)).json()).includes('Lege planning'));
+  const empty = await (await fetch(`${root}/deliveries`)).json();
+  assert.deepEqual(empty.deliveries, []);
+  assert.equal(empty.inputHash, createHash('sha256').update(header + '\r\n').digest('hex').toUpperCase());
+  assert.deepEqual(await (await fetch(`${root}/summary`)).json(),
+    { id: 'Lege planning', deliveries: 0, hasReview: false, accepted: null, pending: null, unresolved: null });
+  const startsBefore = startCount;
+  assert.equal((await fetch(`${root}/address-check`, { method: 'POST', headers, body: '{}' })).status, 409);
+  assert.equal(startCount, startsBefore);
+  const delivery = { street: 'Teststraat', houseNumber: '1', postcode: '8500', municipality: 'Teststad',
+    product1: '', quantity1: 1, product2: '', quantity2: 0, product3: '', quantity3: 0, product4: '', quantity4: 0 };
+  const updated = await fetch(`${root}/deliveries`, {
+    method: 'PUT', headers, body: JSON.stringify({ inputHash: empty.inputHash, deliveries: [delivery] })
+  });
+  assert.equal(updated.status, 200);
+  assert.equal((await updated.json()).deliveries.length, 1);
+  assert.equal((await fetch(`${root}/address-check`, { method: 'POST', headers, body: '{}' })).status, 202);
+  brokerState = 'idle';
+  startCount = startsBefore;
+});
+
+test('product sets are snapshots, and extended CSV products survive editing', async () => {
+  const headers = { 'content-type': 'application/json' };
+  const setsUrl = `${baseUrl}/api/product-sets`;
+  const call = (url, method, body) => fetch(url, { method, headers, body: JSON.stringify(body) });
+  const created = await call(setsUrl, 'POST', { name: 'Ontbijt', products: ['Brood', 'Fruit', 'Kaas', 'Melk', 'Confituur'] });
+  assert.equal(created.status, 201);
+  const set = await created.json();
+  assert.equal((await call(setsUrl, 'POST', { name: 'Dubbel', products: ['Brood', 'brood'] })).status, 400);
+  assert.equal((await call(`${baseUrl}/api/versions/create-empty`, 'POST', { name: 'Zonder set' })).status, 400);
+  const versionResponse = await call(`${baseUrl}/api/versions/create-empty`, 'POST', { name: 'Met set', productSetId: set.id });
+  assert.equal(versionResponse.status, 201);
+  const root = `${baseUrl}/api/versions/${encodeURIComponent((await versionResponse.json()).id)}`;
+  assert.equal((await call(`${setsUrl}/${set.id}`, 'PUT', { name: 'Nieuwe naam', products: [] })).status, 200);
+  assert.deepEqual((await (await fetch(`${root}/product-set`)).json()).products, set.products);
+  const initial = await (await fetch(`${root}/deliveries`)).json();
+  const products = set.products.map((product, index) => ({ product, quantity: index + 1 }));
+  const delivery = { name: 'Test', street: 'Straat', houseNumber: '1', postcode: '8500', municipality: 'Test',
+    product1: 'Brood', quantity1: 1, product2: 'Fruit', quantity2: 2,
+    product3: 'Kaas', quantity3: 3, product4: 'Melk', quantity4: 4, products };
+  const saved = await call(`${root}/deliveries`, 'PUT', { inputHash: initial.inputHash, deliveries: [delivery] });
+  assert.equal(saved.status, 200);
+  const result = await saved.json();
+  assert.deepEqual(result.deliveries[0].delivery.products, products);
+  assert.equal((await call(`${root}/deliveries`, 'PUT', { inputHash: result.inputHash,
+    deliveries: [{ ...delivery, products: null }] })).status, 400);
+  assert.equal((await call(`${root}/deliveries`, 'PUT', { inputHash: result.inputHash,
+    deliveries: [{ ...delivery, products: [...products, { product: 'Onbekend', quantity: 1 }] }] })).status, 400);
+
+  const old = await upload(csv, 'text/csv', 'Oude planning');
+  const oldRoot = `${baseUrl}/api/versions/${encodeURIComponent((await old.json()).id)}`;
+  const oldData = await (await fetch(`${oldRoot}/deliveries`)).json();
+  assert.equal((await fetch(`${oldRoot}/product-set`)).status, 204);
+  assert.equal((await call(`${oldRoot}/product-set`, 'PUT', { productSetId: set.id, inputHash: 'oud' })).status, 409);
+  const selected = await call(`${oldRoot}/product-set`, 'PUT', { productSetId: set.id, inputHash: oldData.inputHash });
+  assert.equal(selected.status, 200);
+  assert.deepEqual((await selected.json()).products, ['Brood', 'Fruit']);
+  assert.equal((await call(`${oldRoot}/product-set`, 'PUT', { productSetId: set.id, inputHash: oldData.inputHash })).status, 409);
+  assert.equal((await fetch(`${setsUrl}/${set.id}`, { method: 'DELETE', headers, body: '{}' })).status, 204);
+  assert.deepEqual((await (await fetch(`${root}/product-set`)).json()).products, set.products);
+  const extendedCsv = `${header};product5;aantal5\r\nTest;Straat;1;8500;Teststad;Brood;1;Fruit;2;Kaas;3;Melk;4;Extra;5\r\n`;
+  const uploaded = await upload(extendedCsv, 'text/csv', 'Meer producten');
+  assert.equal(uploaded.status, 201);
+  const uploadedId = (await uploaded.json()).id;
+  const uploadedData = await (await fetch(`${baseUrl}/api/versions/${encodeURIComponent(uploadedId)}/deliveries`)).json();
+  assert.deepEqual(uploadedData.deliveries[0].delivery.products[4], { product: 'Extra', quantity: 5 });
 });
 
 test('deliveries can be read and safely replaced without accepting stale or active input', async () => {
@@ -260,7 +351,7 @@ test('deliveries can be read and safely replaced without accepting stale or acti
   assert.equal(await readFile(`/input/ritten-${version}.csv`, 'utf8'), saved.toString());
   assert.equal((await update({ inputHash: updatedResponse.inputHash, deliveries: [{ ...updatedDelivery, quantity1: -1 }] })).status, 400);
   assert.equal((await update({ inputHash: updatedResponse.inputHash, deliveries: [{ ...updatedDelivery, street: ' ' }] })).status, 400);
-  assert.equal((await update({ inputHash: updatedResponse.inputHash, deliveries: [{ ...updatedDelivery, product1: '', quantity1: 0, product2: '', quantity2: 0 }] })).status, 400);
+  assert.equal((await update({ inputHash: updatedResponse.inputHash, deliveries: [{ ...updatedDelivery, product1: '', quantity1: 2 }] })).status, 400);
 
   matrixState = 'running';
   const active = await update({ inputHash: updatedResponse.inputHash, deliveries: [updatedDelivery] });
@@ -268,6 +359,78 @@ test('deliveries can be read and safely replaced without accepting stale or acti
   matrixState = 'idle';
   assert.equal((await fetch(url, { method: 'PUT', headers: { ...headers, origin: 'https://elders.example' },
     body: JSON.stringify({ inputHash: updatedResponse.inputHash, deliveries: [updatedDelivery] }) })).status, 403);
+  const withoutProduct = await update({ inputHash: updatedResponse.inputHash, deliveries: [
+    { ...updatedDelivery, product1: '', quantity1: 0, product2: '', quantity2: 0 }
+  ] });
+  assert.equal(withoutProduct.status, 200);
+  const normalized = (await withoutProduct.json()).deliveries[0].delivery;
+  assert.equal(normalized.product1, '');
+  assert.equal(normalized.quantity1, 1);
+});
+
+test('changed addresses are unchecked while unchanged moved reviews survive', async () => {
+  const secondRow = ['Tweede', 'Andere straat', '2', '8500', 'Teststad', '', '1', '', '0', '', '0', '', '0'].join(';');
+  const version = (await (await upload(`${csv}${secondRow}\r\n`)).json()).id;
+  const root = `${baseUrl}/api/versions/${version}`;
+  const initial = await (await fetch(`${root}/deliveries`)).json();
+  const addresses = initial.deliveries.map(({ delivery: d }) => ({
+    street: d.street, houseNumber: d.houseNumber, postcode: d.postcode, municipality: d.municipality
+  }));
+  const report = {
+    inputSha256: initial.inputHash, totalRecords: 2,
+    results: addresses.map((address, index) => ({ csvRecordNumber: index + 2, address, status: 'needs_review', candidates: [] }))
+  };
+  await writeVersionFile(version, 'address-check.json', JSON.stringify(report));
+  assert.equal((await fetch(`${root}/review`)).status, 200);
+  const decide = await fetch(`${root}/review/3`, {
+    method: 'PUT', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ decision: 'unresolved', notes: 'Nog na te kijken' })
+  });
+  assert.equal(decide.status, 200);
+  const headers = { 'content-type': 'application/json' };
+  const moved = { ...initial.deliveries[1].delivery, csvRecordNumber: 3, name: 'Nieuwe naam' };
+  const changed = { ...initial.deliveries[0].delivery, csvRecordNumber: 2, street: 'Andere straat' };
+  const response = await fetch(`${root}/deliveries`, {
+    method: 'PUT', headers, body: JSON.stringify({ inputHash: initial.inputHash, deliveries: [moved, changed] })
+  });
+  assert.equal(response.status, 200);
+  let saved = await response.json();
+  let reuse = JSON.parse(await readVersionFile(version, 'address-check-reuse.json'));
+  assert.equal(reuse.inputSha256, saved.inputHash);
+  assert.deepEqual(reuse.records, { 2: 3 });
+  assert.equal((await fetch(`${root}/review`)).status, 409);
+
+  const secondSave = await fetch(`${root}/deliveries`, {
+    method: 'PUT', headers, body: JSON.stringify({ inputHash: saved.inputHash, deliveries: [
+      { ...saved.deliveries[0].delivery, csvRecordNumber: 2 },
+      { ...saved.deliveries[1].delivery, csvRecordNumber: 3, street: addresses[0].street }
+    ] })
+  });
+  assert.equal(secondSave.status, 200);
+  saved = await secondSave.json();
+  reuse = JSON.parse(await readVersionFile(version, 'address-check-reuse.json'));
+  assert.deepEqual(reuse.records, { 2: 3 });
+
+  const changedReport = {
+    inputSha256: saved.inputHash, totalRecords: 2, previousReviewFingerprint: reuse.previousReviewFingerprint,
+    results: [
+      { ...report.results[1], csvRecordNumber: 2, previousCsvRecordNumber: 3 },
+      { csvRecordNumber: 3, address: addresses[0], status: 'needs_review', candidates: [] }
+    ]
+  };
+  await writeVersionFile(version, 'address-check.json', JSON.stringify(changedReport));
+  assert.equal((await fetch(`${root}/address-check`, { method: 'POST', headers, body: '{}' })).status, 202);
+  brokerState = 'idle';
+  startCount--;
+  const review = await (await fetch(`${root}/review`)).json();
+  assert.equal(review.records[0].decision, 'unresolved');
+  assert.equal(review.records[0].notes, 'Nog na te kijken');
+  assert.equal(review.records[1].decision, 'pending');
+
+  const duplicate = await fetch(`${root}/deliveries`, {
+    method: 'PUT', headers, body: JSON.stringify({ inputHash: saved.inputHash, deliveries: [moved, moved] })
+  });
+  assert.equal(duplicate.status, 400);
 });
 
 test('settings and start location can be saved before any output exists', async () => {
@@ -356,6 +519,10 @@ test('manual entry is geocoded, saved as CSV and keeps the chosen location after
   const addresses = [{ ...address, location }, { ...address, location: null }];
   for (const invalid of [[], [{ ...address, street: ' ' }], [{ ...address, quantity: 0 }], [{ ...address, product: '' }], [null]])
     assert.equal((await post('/api/manual-versions', { name, addresses: invalid })).status, 400);
+  const noProductAddress = { ...address, product: '', quantity: 0 };
+  assert.equal((await post('/api/manual-versions', { name: 'manueel zonder product', addresses: [noProductAddress] })).status, 201);
+  assert.equal((await readFile('/input/ritten-manueel zonder product.csv', 'utf8')).split('\r\n')[1],
+    '"Test ""Een""";"Straat; deel";1;8500;Teststad;;1;;0;;0;;0');
   assert.equal((await post('/api/manual-versions', { name, addresses })).status, 201);
   assert.equal((await post('/api/manual-versions', { name, addresses })).status, 409);
   const saved = await readFile(`/input/ritten-${name}.csv`);
@@ -447,7 +614,7 @@ test('matrix endpoints start a validated snapshot and flag outdated output', asy
   assert.equal(routeInput.driverCount, 1);
   assert.equal(routeInput.serviceSeconds, 60);
   assert.equal(routeInput.capacity, 60);
-  assert.equal(routeInput.reloadSeconds, 10);
+  assert.equal(routeInput.reloadSeconds, 600);
   assert.equal(routeInput.maxDifferenceMinutes, 30);
   assert.deepEqual(routeInput.deliveryCounts, [1]);
   assert.equal(routeInput.matrixSha256, createHash('sha256').update(matrix).digest('hex').toUpperCase());
@@ -467,14 +634,14 @@ test('matrix endpoints start a validated snapshot and flag outdated output', asy
     metadata: { version, driverCount: 1, matrixSha256: routeInput.matrixSha256,
       serviceTimeModel: 'per-location-visit-v1', serviceSecondsPerVisit: 60,
       optimization: 'vroom-capacity-multitrip-v2', deliveryUnitModel: 'one-delivery-per-unit-v1', inputSha256: routeInput.inputSha256,
-      capacity: 60, reloadSeconds: 10, maxAllowedDifferenceSeconds: 1800 }, routes: []
+      capacity: 60, reloadSeconds: 600, maxAllowedDifferenceSeconds: 1800 }, routes: []
   }));
   assert.equal((await (await fetch(routeUrl)).json()).state, 'completed');
   await writeVersionFile(version, 'routes.json', JSON.stringify({
     metadata: { version, driverCount: 1, matrixSha256: routeInput.matrixSha256,
       serviceTimeModel: 'per-location-visit-v1', serviceSecondsPerVisit: 60,
       optimization: 'vroom-capacity-multitrip-v2', deliveryUnitModel: 'one-delivery-per-unit-v1', inputSha256: routeInput.inputSha256,
-      capacity: 60, reloadSeconds: 10, maxAllowedDifferenceSeconds: 1800 }, routes: []
+      capacity: 60, reloadSeconds: 600, maxAllowedDifferenceSeconds: 1800 }, routes: []
   }));
   assert.equal((await (await fetch(routeUrl)).json()).state, 'completed');
   assert.equal((await fetch(`${baseUrl}/api/versions/${version}/routes`)).status, 200);
